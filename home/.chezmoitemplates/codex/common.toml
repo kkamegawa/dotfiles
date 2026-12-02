@@ -7,7 +7,7 @@ default_permissions = "dotnet-dev"
 # Avoid loading arbitrary shell startup scripts into agent commands.
 allow_login_shell = false
 
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 
 # Cached search does not grant spawned commands unrestricted web access.
