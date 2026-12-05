@@ -135,7 +135,7 @@ PostCompact と UserPromptSubmit は .NET 10 のファイルベースプログ�
 dotfiles/
 ├── reference/windows/   # chezmoi 管理外の参照ファイル（DSC, Office ODT 等）
 ├── dot_config/          # → ~/.config/（chezmoi 管理）
-├── private_dot_ssh/     # → ~/.ssh/（chezmoi 管理、パーミッション 600 自動設定）
+├── private_dot_ssh/     # → ~/.ssh/（chezmoi 管理、パーミッション 600 自動設定。config.d/ は管理対象外）
 ├── run_once_before_*/   # chezmoi ブートストラップ（依存ツールのインストール）
 ├── run_once_after_*/    # chezmoi ブートストラップ（ツール設定の後処理）
 └── docs/                # 日本語ドキュメント

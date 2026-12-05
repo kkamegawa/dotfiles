@@ -134,6 +134,12 @@ git log --show-signature -1
 
 ---
 
+## SSH 設定
+
+マシン固有の SSH ホスト定義（`~/.ssh/config.d/*.conf`）の設定手順は [マシン固有の SSH ホスト](ssh-config_ja.md) を参照してください。
+
+---
+
 ## APM の操作
 
 `chezmoi apply` / `chezmoi update` のたびに APM 更新フックが動きます。再試行する場合も `apm install` ではなく、`chezmoi apply` を実行してください。
