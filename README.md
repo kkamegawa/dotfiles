@@ -21,7 +21,7 @@ Windows / Linux（サーバー）/ macOS / WSL / Dev Container を一つのリ�
 | ツールバージョン管理 | [mise](https://mise.jdx.dev/) |
 | Python パッケージ実行 | [uv](https://docs.astral.sh/uv/) |
 | シークレット管理 | [1Password](https://1password.com/) |
-| AI エージェント設定 | [APM](https://github.com/github/apm)（別リポジトリ参照） |
+| AI エージェントのプラグイン | Claude Code・GitHub Copilot CLI・Codex のネイティブなプラグインマーケットプレース |
 | JS ランタイム管理 | [mise](https://mise.jdx.dev/) |
 
 ## 管理対象設定ファイル
@@ -36,10 +36,10 @@ Windows / Linux（サーバー）/ macOS / WSL / Dev Container を一つのリ�
 | `dot_config/Code/User/` | `~/.config/Code/User/` | VS Code ユーザー設定 |
 | `dot_codex/modify_private_config.toml` | `~/.codex/config.toml` | OpenAI Codex CLI 設定（管理キーのみマージ） |
 | `dot_claude/modify_settings.json` | `~/.claude/settings.json` | Claude Code の設定（管理キーのみマージ） |
-| `apm.yml` | `~/apm.yml` | APM の依存関係（Copilot 設定リポジトリと利用する7つのマーケットプレース） |
-| `run_after_60-update-apm-profile.sh` | `~/.agents/skills`、`~/.claude/`、`~/.copilot/` | APM を候補フォルダーへ更新し、成功後に反映（Linux/macOS/WSL） |
-| `run_after_60-update-apm-profile.ps1` | `~/.agents/skills`、`~/.claude/`、`~/.copilot/` | APM を候補フォルダーへ更新し、成功後に反映（Windows） |
-| `dot_config/apm-profile/apm-profile-publish.py` | `~/.config/apm-profile/` | APM の反映と所有台帳の管理 |
+| `.chezmoidata/agent-plugins.yaml` | （テンプレートデータ） | 利用する6つのプラグインマーケットプレースと有効にするプラグインの宣言 |
+| `run_after_60-sync-agent-plugins.sh.tmpl` | `~/.copilot/`、`~/.codex/` | Copilot CLI と Codex にマーケットプレースを登録し、プラグインをインストール（Linux/macOS/WSL） |
+| `run_after_60-sync-agent-plugins.ps1.tmpl` | `~/.copilot/`、`~/.codex/` | Copilot CLI と Codex にマーケットプレースを登録し、プラグインをインストール（Windows） |
+| `run_once_after_65-remove-apm-profile.{sh,ps1}` | `~/.agents/`、`~/.config/apm-profile/` | 旧 APM が配置したファイルと台帳を1回だけ削除 |
 | `run_after_70-setup-claude-mcp.sh` | `~/.claude.json` | Claude Code の `microsoft-learn` MCP サーバーをユーザースコープに登録（Linux/macOS/WSL） |
 | `run_after_70-setup-claude-mcp.ps1` | `%USERPROFILE%/.claude.json` | Claude Code の `microsoft-learn` MCP サーバーをユーザースコープに登録（Windows） |
 | `dot_wslconfig` | `~/.wslconfig` | WSL2 メモリ・CPU 設定（Windows のみ） |
@@ -89,7 +89,7 @@ dotfiles/
 │   ├── dot_visualstudio/          # ~/.visualstudio/（Visual Studio 設定のエクスポート）
 │   ├── private_dot_ssh/           # ~/.ssh/（SSH 設定、Dev Container では除外）
 │   ├── run_once_before_*/         # 初期セットアップスクリプト（パッケージ、mise、uv）
-│   ├── run_once_after_*/          # 初期適用後のスクリプト（Git フック、1Password、APM、VS 設定）
+│   ├── run_once_after_*/          # 初期適用後のスクリプト（Git フック、1Password、VS 設定）
 │   └── dot_*, *.tmpl              # dotfile と chezmoi テンプレート
 ├── docs/                          # アーキテクチャと運用のガイド
 ├── reference/                     # 参照設定（Windows DSC など）
@@ -136,11 +136,12 @@ mise bootstrap packages apply
 # 5. PowerShell モジュール（Az / Microsoft.Entra / Microsoft.Graph）は
 #    winget configure でセットアップ済み
 
-# 6. APM のユーザー設定を反映（`chezmoi apply` / `chezmoi update` のたびに自動更新）
+# 6. AI エージェントのプラグインを反映（`chezmoi apply` / `chezmoi update` のたびに自動更新）
 chezmoi apply
 
-# 6.1 APM の候補と所有台帳を確認
-Get-ChildItem "$HOME/.config/apm-profile"
+# 6.1 Copilot CLI と Codex に登録されたマーケットプレースを確認
+copilot plugin marketplace list
+codex plugin marketplace list
 
 # 7. Visual Studio の設定をインポート（手動）
 #    ツール > インポートとエクスポートの設定 > 選択した環境設定をインポート

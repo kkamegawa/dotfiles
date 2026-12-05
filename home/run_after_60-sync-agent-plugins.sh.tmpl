@@ -1,0 +1,185 @@
+#!/bin/sh
+# Linux/macOS: run_after_60-sync-agent-plugins.sh
+# Register the plugin marketplaces declared in .chezmoidata/agent-plugins.yaml with
+# GitHub Copilot CLI and Codex, refresh them, and install the listed plugins.
+# Claude Code is configured declaratively through its settings file and is not handled here.
+# Runs on every chezmoi apply. Fail-soft: every failing step prints a warning, the run
+# continues, and the script always exits 0. See docs/architecture.md.
+
+set -u
+
+# One line per marketplace: name|repo|plugin1,plugin2|tool1,tool2|sparse1,sparse2
+# ("all" when tools is omitted; the last field lists Codex sparse checkout paths).
+# A quoted here-document keeps the rendered values literal.
+MARKETPLACES=$(cat <<'END_OF_MARKETPLACES'
+{{- range .agentPlugins.marketplaces }}
+{{ .name }}|{{ .repo }}|{{ join "," .plugins }}|{{ if hasKey . "tools" }}{{ join "," .tools }}{{ else }}all{{ end }}|{{ if hasKey . "codexSparse" }}{{ join "," .codexSparse }}{{ end }}
+{{- end }}
+END_OF_MARKETPLACES
+)
+
+FAILURES=0
+
+warn() {
+  printf 'warning: %s\n' "$*" >&2
+}
+
+fail() {
+  warn "$*"
+  FAILURES=$((FAILURES + 1))
+}
+
+# Succeeds when the comma-separated tool list is "all" or contains the given tool.
+targets_tool() {
+  case ",$1," in
+    *,all,* | *",$2,"*) return 0 ;;
+  esac
+  return 1
+}
+
+# Succeeds when the given text contains the name as a whole token. Hyphens, dots and
+# underscores count as part of a token so that "foo" never matches "foo-bar".
+contains_word() {
+  printf '%s\n' "$1" | awk -v want="$2" '
+    {
+      gsub(/[^A-Za-z0-9._-]+/, " ")
+      for (i = 1; i <= NF; i++) if ($i == want) { found = 1; exit }
+    }
+    END { exit found ? 0 : 1 }
+  '
+}
+
+sync_copilot() {
+  if ! command -v copilot >/dev/null 2>&1; then
+    warn "Skipping GitHub Copilot CLI plugins because copilot was not found in PATH."
+    return
+  fi
+
+  echo "==> Syncing GitHub Copilot CLI plugin marketplaces"
+  if ! registered=$(copilot plugin marketplace list </dev/null 2>&1); then
+    printf '%s\n' "$registered" >&2
+    fail "copilot plugin marketplace list failed; skipping GitHub Copilot CLI plugins."
+    return
+  fi
+
+  # The loop reads from a here-document (not a pipe) so FAILURES survives the loop.
+  while IFS='|' read -r name repo plugins tools _sparse; do
+    [ -n "$name" ] || continue
+    targets_tool "$tools" copilot || continue
+
+    if contains_word "$registered" "$name"; then
+      echo "==> Updating Copilot marketplace: $name"
+      if ! copilot plugin marketplace update "$name" </dev/null; then
+        fail "Failed to update Copilot marketplace $name; skipping its plugins."
+        continue
+      fi
+    else
+      echo "==> Adding Copilot marketplace: $name ($repo)"
+      if ! copilot plugin marketplace add "$repo" </dev/null; then
+        fail "Failed to add Copilot marketplace $name ($repo); skipping its plugins."
+        continue
+      fi
+    fi
+
+    old_ifs=$IFS
+    IFS=','
+    # Split the comma-separated plugin list; plugin names never contain glob characters.
+    # shellcheck disable=SC2086
+    set -- $plugins
+    IFS=$old_ifs
+    for plugin in "$@"; do
+      [ -n "$plugin" ] || continue
+      echo "==> Installing Copilot plugin: $plugin@$name"
+      if ! copilot plugin install "$plugin@$name" </dev/null; then
+        fail "Failed to install Copilot plugin $plugin@$name."
+      fi
+    done
+  done <<EOF
+$MARKETPLACES
+EOF
+}
+
+# codex_add_marketplace REPO SPARSE_LIST: add a Codex marketplace with optional
+# comma-separated sparse checkout paths. Positional parameters are local to the function.
+codex_add_marketplace() {
+  add_repo=$1
+  old_ifs=$IFS
+  IFS=','
+  # Sparse paths never contain glob characters.
+  # shellcheck disable=SC2086
+  set -- $2
+  IFS=$old_ifs
+  for sparse_path in "$@"; do
+    set -- "$@" --sparse "$sparse_path"
+    shift
+  done
+  codex plugin marketplace add "$add_repo" "$@" </dev/null 2>&1
+}
+
+sync_codex() {
+  if ! command -v codex >/dev/null 2>&1; then
+    warn "Skipping Codex plugins because codex was not found in PATH."
+    return
+  fi
+
+  echo "==> Syncing Codex plugin marketplaces"
+  cache_root="${CODEX_HOME:-$HOME/.codex}/plugins/cache"
+
+  # The loop reads from a here-document (not a pipe) so FAILURES survives the loop.
+  while IFS='|' read -r name repo plugins tools sparse; do
+    [ -n "$name" ] || continue
+    targets_tool "$tools" codex || continue
+
+    # "marketplace add" also succeeds when the marketplace is already registered.
+    echo "==> Adding Codex marketplace: $name ($repo)"
+    add_status=0
+    add_output="$(codex_add_marketplace "$repo" "$sparse")" || add_status=$?
+    [ -z "$add_output" ] || printf '%s\n' "$add_output"
+    if [ "$add_status" -ne 0 ]; then
+      # A snapshot left without its config entry is reported as a different source.
+      # The declaration is authoritative, so re-register it from the declared source.
+      case "$add_output" in
+        *"already added from a different source"*)
+          echo "==> Re-registering Codex marketplace from the declared source: $name"
+          if codex plugin marketplace remove "$name" </dev/null && codex_add_marketplace "$repo" "$sparse"; then
+            add_status=0
+          fi
+          ;;
+      esac
+    fi
+    if [ "$add_status" -ne 0 ]; then
+      fail "Failed to add Codex marketplace $name ($repo); skipping its plugins."
+      continue
+    fi
+    echo "==> Upgrading Codex marketplace: $name"
+    if ! codex plugin marketplace upgrade "$name" </dev/null; then
+      fail "Failed to upgrade Codex marketplace $name."
+    fi
+
+    old_ifs=$IFS
+    IFS=','
+    # Split the comma-separated plugin list; plugin names never contain glob characters.
+    # shellcheck disable=SC2086
+    set -- $plugins
+    IFS=$old_ifs
+    for plugin in "$@"; do
+      [ -n "$plugin" ] || continue
+      if [ -d "$cache_root/$name/$plugin" ]; then
+        echo "==> Codex plugin already installed: $plugin@$name"
+        continue
+      fi
+      echo "==> Installing Codex plugin: $plugin@$name"
+      if ! codex plugin add "$plugin@$name" </dev/null; then
+        fail "Failed to install Codex plugin $plugin@$name."
+      fi
+    done
+  done <<EOF
+$MARKETPLACES
+EOF
+}
+
+sync_copilot
+sync_codex
+
+echo "==> Agent plugin sync finished with $FAILURES failure(s)"
+exit 0

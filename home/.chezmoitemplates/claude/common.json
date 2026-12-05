@@ -249,12 +249,6 @@
         "source": "git",
         "url": "https://github.com/openai/codex-plugin-cc.git"
       }
-    },
-    "tfsugjp-agent-skills": {
-      "source": {
-        "source": "git",
-        "url": "https://github.com/tfsugjp/skills.git"
-      }
     }
   },
   "sandbox": {

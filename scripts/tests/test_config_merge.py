@@ -408,9 +408,17 @@ class ClaudeMergeTest(MergeTestCase):
                 {
                     "model": "sonnet",
                     "env": {"APP_OWNED_VALUE": "preserve", "DOTNET_CLI_HOME": "/app/cache"},
-                    "enabledPlugins": {"x@inline": True, "azure@apm-p-0ce338d3": True},
+                    "enabledPlugins": {
+                        "x@inline": True,
+                        "azure@apm-p-0ce338d3": True,
+                        "winui@win-dev-skills": False,
+                    },
                     "extraKnownMarketplaces": {
                         "apm-p-0ce338d3": {"source": {"source": "directory", "path": "/tmp/apm-plugins"}},
+                        "local-dir": {"source": {"source": "directory", "path": "/tmp/local-plugins"}},
+                        "tfsugjp-agent-skills": {
+                            "source": {"source": "git", "url": "https://github.com/tfsugjp/skills.git"}
+                        },
                     },
                     "permissions": {
                         "allow": ["Bash(make:*)"],
@@ -430,16 +438,31 @@ class ClaudeMergeTest(MergeTestCase):
         self.assertEqual(data["model"], "opusplan")
         self.assertEqual(data["env"]["APP_OWNED_VALUE"], "preserve")
         self.assertEqual(data["env"]["DOTNET_CLI_HOME"], "/app/cache")
+        plugins = data["enabledPlugins"]
+        self.assertTrue(plugins["codex@openai-codex"])
+        self.assertTrue(plugins["x@inline"])
+        # Declared plugins default to enabled; an explicit choice is preserved.
+        self.assertTrue(plugins["azure@azure-skills"])
+        self.assertTrue(plugins["github-plan-wiki@tfsugjp-agent-skills"])
+        self.assertFalse(plugins["winui@win-dev-skills"])
+        # Entries left behind by the retired APM publisher are removed.
+        self.assertFalse(any(key.endswith("@apm-p-0ce338d3") for key in plugins))
+        marketplaces = data["extraKnownMarketplaces"]
+        self.assertNotIn("apm-p-0ce338d3", marketplaces)
         self.assertEqual(
-            data["enabledPlugins"],
-            {"codex@openai-codex": True, "x@inline": True, "azure@apm-p-0ce338d3": True},
+            marketplaces["local-dir"],
+            {"source": {"source": "directory", "path": "/tmp/local-plugins"}},
         )
-        # Marketplace registrations written by the APM publisher are not managed by chezmoi and must survive.
+        # A declared marketplace replaces the old entry whole instead of merging source types.
         self.assertEqual(
-            data["extraKnownMarketplaces"]["apm-p-0ce338d3"],
-            {"source": {"source": "directory", "path": "/tmp/apm-plugins"}},
+            marketplaces["tfsugjp-agent-skills"],
+            {"source": {"source": "github", "repo": "tfsugjp/skills"}},
         )
-        self.assertIn("openai-codex", data["extraKnownMarketplaces"])
+        self.assertEqual(
+            marketplaces["azure-skills"],
+            {"source": {"source": "github", "repo": "microsoft/azure-skills"}},
+        )
+        self.assertIn("openai-codex", marketplaces)
         self.assertIn("Bash(make:*)", data["permissions"]["allow"])
         self.assertIn("Bash(git status:*)", data["permissions"]["allow"])
         self.assertIn("Bash(local-deny)", data["permissions"]["deny"])

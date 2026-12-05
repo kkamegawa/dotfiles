@@ -1,0 +1,3 @@
+# Targets that are no longer managed and must be removed from the destination.
+# The APM manifest was retired in favor of native plugin marketplaces (docs/architecture.md).
+apm.yml

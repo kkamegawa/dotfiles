@@ -3,7 +3,8 @@
 .lastexecrecord/config.json
 .wslconfig
 20-mise-upgrade.ps1
-60-update-apm-profile.ps1
+60-sync-agent-plugins.ps1
+65-remove-apm-profile.ps1
 05-setup-mise-path.ps1
 10-install-packages.ps1
 20-mise-install.ps1
@@ -20,7 +21,8 @@
 .zprofile
 .zshenv
 .zshrc
-60-update-apm-profile.sh
+60-sync-agent-plugins.sh
+65-remove-apm-profile.sh
 10-install-packages.sh
 10-setup-git-hooks.sh
 15-install-powershell-modules.sh
@@ -50,5 +52,6 @@
 {{ end }}
 
 {{ if .isDevContainer }}
-private_dot_ssh
+.ssh
+.ssh/**
 {{ end }}

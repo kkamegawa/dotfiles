@@ -1,0 +1,39 @@
+# Plugin marketplaces for Claude Code, GitHub Copilot CLI, and Codex.
+# name: the "name" field of the repository's marketplace.json.
+# tools: optional subset of claude / copilot / codex (default: all).
+# codexSparse: optional sparse checkout paths for Codex, for repositories too large
+#   for Codex's 30-second clone limit. Include the marketplace manifests and plugin folders.
+# See docs/architecture.md.
+agentPlugins:
+  marketplaces:
+    - name: tfsugjp-agent-skills
+      repo: tfsugjp/skills
+      plugins:
+        - github-plan-wiki
+        - dependabot-safe-merge
+        - azure-devops-toolkit
+    - name: azure-skills
+      repo: microsoft/azure-skills
+      plugins:
+        - azure
+    - name: win-dev-skills
+      repo: microsoft/win-dev-skills
+      plugins:
+        - winui
+        - winappcli
+    - name: dotnet-agent-skills
+      repo: dotnet/skills
+      plugins:
+        - dotnet
+      codexSparse:
+        - .agents/plugins
+        - .claude-plugin
+        - plugins/dotnet
+    - name: azure-sql-database-container
+      repo: microsoft/azure-sql-database-container
+      plugins:
+        - azure-sql-database-container
+    - name: azure-functions-skills
+      repo: Azure/azure-functions-skills
+      plugins:
+        - azure-functions-skills

@@ -102,24 +102,23 @@ PostCompact と UserPromptSubmit は .NET 10 のファイルベースプログ�
 - 登録は `home/run_after_70-setup-claude-mcp.{sh,ps1}` が `chezmoi apply` のたびに冪等に行う。登録済みなら何もしない。`claude` が PATH にない場合は警告してスキップする
 - 登録先の `~/.claude.json` はセッション状態も含むため、chezmoi では管理しない
 
-### APM（AI エージェント設定）
+### AI エージェントのプラグイン（ネイティブマーケットプレース）
 
-- Copilot CLI の追加設定は別リポジトリで管理し、利用する7つのマーケットプレースを chezmoi 管理の `~/apm.yml` に宣言
-- macOS / Linux では mise、Windows では mise の WinGet パッケージ管理で APM CLI を導入
-- `chezmoi apply` / `chezmoi update` のたびに `run_after_60-update-apm-profile` が候補フォルダーへ `apm install --refresh` を実行し、取得・検証に成功した内容だけをユーザープロファイルへ反映
-- Codex と Copilot が共有するスキルは `~/.agents/skills`、Claude Code のスキルは `~/.claude/skills` に実ファイルとして配置
-- Copilot のエージェントなどは `~/.copilot/` 配下へ配置し、Visual Studio との互換性のため `~/.github/agents` にも実ファイルをコピー
-- Copilot の MCP サーバーは `~/.copilot/mcp-config.json` のサーバー名単位で統合し、所有台帳により APM 管理分だけを更新
-- 既存のリンクは処理成功後に実フォルダーへ移行する。候補作成や検証に失敗した場合は既存プロファイルを変更せず、未対応の出力・所有権のないファイルとの競合・不明なリンクがある場合は反映を中止
-- 候補ルートに APM が作成する `.apm-local/` のインストール識別情報は検証後に反映対象から除外する。許可するのは `.gitignore` と `installation` のみで、未知の項目があれば反映を中止する。
-- APM がマーケットプレース依存から出力するネイティブプラグイン（候補ルートの `.agents/plugins/`）は `~/.agents/plugins/` へ実ファイルとしてコピーし、所有台帳でハッシュ管理する。
-- 候補の `.claude/settings.json` と `.github/copilot/settings.json` は、`~/.claude/settings.json` と `~/.copilot/settings.json` の `extraKnownMarketplaces` と `enabledPlugins` にキー単位で統合する。マーケットプレースの `source.path`（`./.agents/plugins`）は `~/.agents/plugins` の絶対パスへ書き換え、所有台帳に記録したキーだけを更新・削除する。これらのキーは chezmoi の `modify_settings.json` が管理しないため、`chezmoi apply` で消えない。
-- 上記以外の未対応の出力は従来どおり反映を中止する。
+- 利用するマーケットプレースと有効にするプラグインは `home/.chezmoidata/agent-plugins.yaml` に一元宣言する。対象は tfsugjp/skills、microsoft/azure-skills、microsoft/win-dev-skills、dotnet/skills、microsoft/azure-sql-database-container、Azure/azure-functions-skills の6つ。microsoft/skills は microsoft/azure-skills とプラグインが重複するため登録しない
+- 各エントリはマーケットプレース名（各リポジトリの `marketplace.json` の `name`）、GitHub リポジトリ、有効にするプラグイン、対象ツール（`claude` / `copilot` / `codex`、省略時はすべて）、Codex 用の sparse checkout パス（`codexSparse`、任意）を持つ。Codex はマーケットプレースの clone を 30 秒で打ち切るため、dotnet/skills のような大きなリポジトリはマーケットプレース定義と使うプラグインのフォルダーだけを sparse checkout する。3つのツールはいずれも `.claude-plugin/marketplace.json` 形式のマーケットプレースを読める
+- Claude Code: `modify_settings.json` が宣言を `extraKnownMarketplaces`（GitHub ソース）へ展開し、宣言したプラグインの `enabledPlugins` を未設定の場合だけ `true` にする。明示的な `true` / `false` は保持する。取得と更新は Claude Code 自身が行う。`claude plugin marketplace add` は設定の宣言と衝突するため使わない
+- GitHub Copilot CLI と Codex: `run_after_60-sync-agent-plugins.{sh,ps1}` が `chezmoi apply` / `chezmoi update` のたびに各ツールの `plugin` CLI で登録・更新・インストールする
+  - Copilot: 未登録のマーケットプレースは `copilot plugin marketplace add`、登録済みは `copilot plugin marketplace update` で更新し、`copilot plugin install <plugin>@<marketplace>` を実行する
+  - Codex: `codex plugin marketplace add`（登録済みでも成功する。設定に記録のない古いスナップショットが残っていて「別のソースから追加済み」で失敗した場合は、宣言を正として `codex plugin marketplace remove` してから追加し直す）の後に `codex plugin marketplace upgrade` で更新し、未インストールのプラグインだけ `codex plugin add <plugin>@<marketplace>` を実行する。インストール済みかは `~/.codex/plugins/cache/<marketplace>/<plugin>` の有無で判定する
+  - CLI が PATH にないツールは警告してスキップする。個々の登録・インストールの失敗は警告して残りを続行し、最後に失敗件数を表示して終了コード 0 で終わる。1件の失敗で `chezmoi apply` 全体を止めない
+- 宣言から外したマーケットプレースやプラグインは自動で削除しない。不要になったものは各ツールの `plugin` コマンドで削除する
+- Copilot 向けの script-author 委任指示は `home/dot_copilot/instructions/script-author.instructions.md` で管理し、別リポジトリには依存しない
+- 旧 APM 構成の後片付けとして、`run_once_after_65-remove-apm-profile.{sh,ps1}` が1回だけ、`~/.config/apm-profile/ownership.json` に記録されたファイルのうちハッシュが一致するものを削除し、`~/.config/apm-profile/` を削除する。`apm-p-*` マーケットプレースとプラグインの設定は、Claude Code では `home/dot_claude/modify_settings.json`、Copilot CLI では `home/dot_copilot/modify_settings.json` が毎回取り除き（Copilot の設定ファイルで宣言されたマーケットプレースは `copilot plugin marketplace remove` では削除できないため）、`~/apm.yml` は `home/.chezmoiremove` で削除する
 
 ### GitHub Actions（仕様変更ウォッチ）
 
 - `lint.yml` とは別に、上流ツールの仕様変更候補を検知する定期ワークフローを分離
-- 毎月 1 日・15 日に `chezmoi`、`mise`、`uv`、`APM`、Microsoft DSC / WinGet Configuration を監視
+- 毎月 1 日・15 日に `chezmoi`、`mise`、`uv`、Microsoft DSC / WinGet Configuration を監視
 - 破壊的変更の可能性がある場合は GitHub Issue を自動作成し、対応履歴をリポジトリで追跡
 - `lint.yml` では Linux / Windows の検証を分離し、`chezmoi` dry-run と `winget configure validate` を含める
 - `main` への push で重要な検証 job が失敗した場合は GitHub Issue を自動作成または更新する
@@ -138,7 +137,7 @@ PostCompact と UserPromptSubmit は .NET 10 のファイルベースプログ�
 dotfiles/
 ├── reference/windows/   # chezmoi 管理外の参照ファイル（DSC, Office ODT 等）
 ├── dot_config/          # → ~/.config/（chezmoi 管理）
-├── private_dot_ssh/     # → ~/.ssh/（chezmoi 管理、パーミッション 600 自動設定）
+├── private_dot_ssh/     # → ~/.ssh/（chezmoi 管理、パーミッション 600 自動設定。config.d/ は管理対象外）
 ├── run_once_before_*/   # chezmoi ブートストラップ（依存ツールのインストール）
 ├── run_once_after_*/    # chezmoi ブートストラップ（ツール設定の後処理）
 └── docs/                # 日本語ドキュメント
@@ -164,7 +163,7 @@ dotfiles/
 
 | 項目 | 参照リポジトリ（torumakabe/dotfiles） | 本リポジトリ |
 |------|--------------------------------------|-------------|
-| Copilot CLI 設定 | 同リポジトリ管理 | APM 別リポジトリ参照 |
+| Copilot CLI 設定 | 同リポジトリ管理 | 同リポジトリ管理（プラグインは各ツールのネイティブマーケットプレース） |
 | GitHub Codespaces | 対応 | 対応しない |
 | 秘匿スキャン | gitleaks のみ | gitleaks + GHAS Push Protection |
 | 依存関係自動更新 | 記載なし | Renovate Bot |

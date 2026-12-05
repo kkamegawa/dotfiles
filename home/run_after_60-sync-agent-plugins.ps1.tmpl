@@ -1,0 +1,214 @@
+# Windows: run_after_60-sync-agent-plugins.ps1
+# Register the plugin marketplaces declared in .chezmoidata/agent-plugins.yaml with
+# GitHub Copilot CLI and Codex, refresh them, and install the listed plugins.
+# Claude Code is configured declaratively through its settings file and is not handled here.
+# Runs on every chezmoi apply. Fail-soft: every failing step prints a warning, the run
+# continues, and the script always exits 0. Works on PowerShell 7 and Windows PowerShell 5.1.
+# See docs/architecture.md.
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$marketplaces = @(
+{{- range .agentPlugins.marketplaces }}
+  @{
+    Name    = '{{ .name | replace "'" "''" }}'
+    Repo    = '{{ .repo | replace "'" "''" }}'
+    Plugins = @({{ range $i, $p := .plugins }}{{ if $i }}, {{ end }}'{{ $p | replace "'" "''" }}'{{ end }})
+    Tools   = @({{ if hasKey . "tools" }}{{ range $i, $t := .tools }}{{ if $i }}, {{ end }}'{{ $t | replace "'" "''" }}'{{ end }}{{ else }}'all'{{ end }})
+    Sparse  = @({{ if hasKey . "codexSparse" }}{{ range $i, $s := .codexSparse }}{{ if $i }}, {{ end }}'{{ $s | replace "'" "''" }}'{{ end }}{{ end }})
+  }
+{{- end }}
+)
+
+$script:Failures = 0
+
+function Add-SyncFailure {
+  param([Parameter(Mandatory = $true)] [string] $Message)
+  Write-Warning $Message
+  $script:Failures++
+}
+
+function Test-TargetsTool {
+  param(
+    [Parameter(Mandatory = $true)] [hashtable] $Marketplace,
+    [Parameter(Mandatory = $true)] [string] $Tool
+  )
+  return (@($Marketplace.Tools) -contains 'all') -or (@($Marketplace.Tools) -contains $Tool)
+}
+
+function Resolve-AgentCli {
+  param([Parameter(Mandatory = $true)] [string] $Name)
+  # Prefer a real executable (.exe/.cmd) so $LASTEXITCODE reflects the tool's exit code.
+  $command = Get-Command -Name $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $command) {
+    $command = Get-Command -Name $Name -ErrorAction SilentlyContinue | Select-Object -First 1
+  }
+  if (-not $command) {
+    return $null
+  }
+  if ($command.Source) {
+    return $command.Source
+  }
+  return $command.Name
+}
+
+# Run a native command with stdin closed and return its exit code. With -Capture the
+# combined output is returned in the Output property instead of being written to the host.
+function Invoke-AgentCli {
+  param(
+    [Parameter(Mandatory = $true)] [string] $Command,
+    [Parameter(Mandatory = $true)] [string[]] $Arguments,
+    [switch] $Capture
+  )
+
+  # Windows PowerShell 5.1 turns redirected native stderr into a terminating error under 'Stop'.
+  $previousPreference = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  $output = @()
+  try {
+    $global:LASTEXITCODE = 0
+    if ($Capture) {
+      $output = @($null | & $Command @Arguments 2>&1 | ForEach-Object { "$_" })
+    } else {
+      $null | & $Command @Arguments 2>&1 | ForEach-Object { "$_" } | Out-Host
+    }
+    $exitCode = $LASTEXITCODE
+  } catch {
+    $output += "$_"
+    $exitCode = 1
+  } finally {
+    $ErrorActionPreference = $previousPreference
+  }
+  return [pscustomobject]@{ ExitCode = $exitCode; Output = $output }
+}
+
+function Test-ContainsWord {
+  param(
+    [string[]] $Text,
+    [Parameter(Mandatory = $true)] [string] $Word
+  )
+  # Hyphens, dots and underscores count as part of a token so that "foo" never matches "foo-bar".
+  foreach ($line in @($Text)) {
+    if (@($line -split '[^A-Za-z0-9._-]+') -ccontains $Word) {
+      return $true
+    }
+  }
+  return $false
+}
+
+function Sync-CopilotPlugin {
+  $copilot = Resolve-AgentCli -Name 'copilot'
+  if (-not $copilot) {
+    Write-Warning 'Skipping GitHub Copilot CLI plugins because copilot was not found in PATH.'
+    return
+  }
+
+  Write-Output '==> Syncing GitHub Copilot CLI plugin marketplaces'
+  $list = Invoke-AgentCli -Command $copilot -Arguments @('plugin', 'marketplace', 'list') -Capture
+  if ($list.ExitCode -ne 0) {
+    $list.Output | Out-Host
+    Add-SyncFailure 'copilot plugin marketplace list failed; skipping GitHub Copilot CLI plugins.'
+    return
+  }
+
+  foreach ($marketplace in $marketplaces) {
+    if (-not (Test-TargetsTool -Marketplace $marketplace -Tool 'copilot')) { continue }
+    $name = $marketplace.Name
+    $repo = $marketplace.Repo
+
+    if (Test-ContainsWord -Text $list.Output -Word $name) {
+      Write-Output "==> Updating Copilot marketplace: $name"
+      $result = Invoke-AgentCli -Command $copilot -Arguments @('plugin', 'marketplace', 'update', $name)
+      if ($result.ExitCode -ne 0) {
+        Add-SyncFailure "Failed to update Copilot marketplace $name; skipping its plugins."
+        continue
+      }
+    } else {
+      Write-Output "==> Adding Copilot marketplace: $name ($repo)"
+      $result = Invoke-AgentCli -Command $copilot -Arguments @('plugin', 'marketplace', 'add', $repo)
+      if ($result.ExitCode -ne 0) {
+        Add-SyncFailure "Failed to add Copilot marketplace $name ($repo); skipping its plugins."
+        continue
+      }
+    }
+
+    foreach ($plugin in @($marketplace.Plugins)) {
+      Write-Output "==> Installing Copilot plugin: $plugin@$name"
+      $result = Invoke-AgentCli -Command $copilot -Arguments @('plugin', 'install', "$plugin@$name")
+      if ($result.ExitCode -ne 0) {
+        Add-SyncFailure "Failed to install Copilot plugin $plugin@$name."
+      }
+    }
+  }
+}
+
+function Sync-CodexPlugin {
+  $codex = Resolve-AgentCli -Name 'codex'
+  if (-not $codex) {
+    Write-Warning 'Skipping Codex plugins because codex was not found in PATH.'
+    return
+  }
+
+  Write-Output '==> Syncing Codex plugin marketplaces'
+  $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+  $cacheRoot = Join-Path (Join-Path $codexHome 'plugins') 'cache'
+
+  foreach ($marketplace in $marketplaces) {
+    if (-not (Test-TargetsTool -Marketplace $marketplace -Tool 'codex')) { continue }
+    $name = $marketplace.Name
+    $repo = $marketplace.Repo
+
+    # Sparse checkout keeps large repositories within Codex's 30-second clone limit.
+    $addArguments = @('plugin', 'marketplace', 'add', $repo)
+    foreach ($sparsePath in @($marketplace.Sparse)) {
+      $addArguments += @('--sparse', $sparsePath)
+    }
+
+    # "marketplace add" also succeeds when the marketplace is already registered.
+    Write-Output "==> Adding Codex marketplace: $name ($repo)"
+    $result = Invoke-AgentCli -Command $codex -Arguments $addArguments -Capture
+    $result.Output | Out-Host
+    if ($result.ExitCode -ne 0 -and ($result.Output -join "`n") -match 'already added from a different source') {
+      # A snapshot left without its config entry is reported as a different source.
+      # The declaration is authoritative, so re-register it from the declared source.
+      Write-Output "==> Re-registering Codex marketplace from the declared source: $name"
+      $result = Invoke-AgentCli -Command $codex -Arguments @('plugin', 'marketplace', 'remove', $name)
+      if ($result.ExitCode -eq 0) {
+        $result = Invoke-AgentCli -Command $codex -Arguments $addArguments
+      }
+    }
+    if ($result.ExitCode -ne 0) {
+      Add-SyncFailure "Failed to add Codex marketplace $name ($repo); skipping its plugins."
+      continue
+    }
+    Write-Output "==> Upgrading Codex marketplace: $name"
+    $result = Invoke-AgentCli -Command $codex -Arguments @('plugin', 'marketplace', 'upgrade', $name)
+    if ($result.ExitCode -ne 0) {
+      Add-SyncFailure "Failed to upgrade Codex marketplace $name."
+    }
+
+    foreach ($plugin in @($marketplace.Plugins)) {
+      if (Test-Path -LiteralPath (Join-Path (Join-Path $cacheRoot $name) $plugin) -PathType Container) {
+        Write-Output "==> Codex plugin already installed: $plugin@$name"
+        continue
+      }
+      Write-Output "==> Installing Codex plugin: $plugin@$name"
+      $result = Invoke-AgentCli -Command $codex -Arguments @('plugin', 'add', "$plugin@$name")
+      if ($result.ExitCode -ne 0) {
+        Add-SyncFailure "Failed to install Codex plugin $plugin@$name."
+      }
+    }
+  }
+}
+
+foreach ($step in @('Sync-CopilotPlugin', 'Sync-CodexPlugin')) {
+  try {
+    & $step
+  } catch {
+    Add-SyncFailure "$step failed: $_"
+  }
+}
+
+Write-Output "==> Agent plugin sync finished with $($script:Failures) failure(s)"
+exit 0

@@ -45,7 +45,7 @@ winget configure validate -f "$(chezmoi source-path)\reference\windows\configura
 
 | カテゴリ | 内容 |
 |----------|------|
-| CLI | ghq, Komac, APM, fzf, lastexecrecord, Edit, uv, Gitleaks, ripgrep, Helm |
+| CLI | ghq, Komac, fzf, lastexecrecord, Edit, uv, Gitleaks, ripgrep, Helm |
 | Azure・クラウド | azd, AzCopy, Bicep, Azure Storage Explorer |
 | AI 支援 | Claude, Claude Code CLI, Codex CLI, GitHub Copilot CLI (Prerelease), GitHub Copilot App |
 | エディタ・IDE | VS Code, VS Code Insiders, JetBrains Toolbox |

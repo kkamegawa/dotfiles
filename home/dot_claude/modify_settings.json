@@ -1,9 +1,10 @@
 {{- /* chezmoi:modify-template */ -}}
 {{- /*
   Merge the repository-managed Claude Code settings into the existing settings.json.
-  Unmanaged keys (plugins other than the Codex review plugin, hooks injected by
-  other tools, ...) are kept. The Codex review plugin defaults to enabled when
-  its setting is absent, while an explicit enabledPlugins choice is preserved.
+  Unmanaged keys (plugins other than the declared ones, hooks injected by
+  other tools, ...) are kept. The Codex review plugin and the plugins declared
+  in .chezmoidata/agent-plugins.yaml default to enabled when their setting is
+  absent, while an explicit enabledPlugins choice is preserved.
   See docs/ai-tool-config.md.
 */ -}}
 {{- $claudeHome := (includeTemplate "claude/paths" . | fromJson).claudeHome -}}
@@ -38,14 +39,40 @@
   {{- end -}}
 {{- end -}}
 
-{{- /* Default the plugin choice and retain an explicit true or false. */ -}}
-{{- $enabledPlugins := get $current "enabledPlugins" | default (dict) -}}
-{{- if not (hasKey $enabledPlugins "codex@openai-codex") -}}
-  {{- $_ := set $enabledPlugins "codex@openai-codex" true -}}
+{{- /* Drop marketplaces and plugins registered by the retired APM publisher. */ -}}
+{{- $enabledPlugins := dict -}}
+{{- range $key, $value := (get $current "enabledPlugins" | default (dict)) -}}
+  {{- if not (regexMatch `@apm-p-[0-9A-Za-z]+$` $key) -}}{{- $_ := set $enabledPlugins $key $value -}}{{- end -}}
+{{- end -}}
+{{- $knownMarketplaces := dict -}}
+{{- range $key, $value := (get $current "extraKnownMarketplaces" | default (dict)) -}}
+  {{- if not (regexMatch `^apm-p-[0-9A-Za-z]+$` $key) -}}{{- $_ := set $knownMarketplaces $key $value -}}{{- end -}}
+{{- end -}}
+{{- $_ := set $current "extraKnownMarketplaces" $knownMarketplaces -}}
+
+{{- /* Default each plugin choice and retain an explicit true or false. */ -}}
+{{- $defaultPlugins := list "codex@openai-codex" -}}
+{{- $declaredMarketplaces := dict -}}
+{{- range .agentPlugins.marketplaces -}}
+  {{- if or (not (hasKey . "tools")) (has "claude" .tools) -}}
+    {{- $_ := set $declaredMarketplaces .name (dict "source" (dict "source" "github" "repo" .repo)) -}}
+    {{- $marketplace := .name -}}
+    {{- range .plugins -}}
+      {{- $defaultPlugins = append $defaultPlugins (printf "%s@%s" . $marketplace) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- range $defaultPlugins -}}
+  {{- if not (hasKey $enabledPlugins .) -}}{{- $_ := set $enabledPlugins . true -}}{{- end -}}
+{{- end -}}
+{{- /* Replace declared marketplace entries whole so an old source type does not merge into the new one. */ -}}
+{{- range $name, $_ := $declaredMarketplaces -}}
+  {{- $_ := unset $knownMarketplaces $name -}}
 {{- end -}}
 {{- $_ := set $current "enabledPlugins" $enabledPlugins -}}
 
 {{- $managed := includeTemplate "claude/common.json" . | fromJson -}}
+{{- $_ := set $managed "extraKnownMarketplaces" (merge $declaredMarketplaces (get $managed "extraKnownMarketplaces")) -}}
 
 {{- /* Combine the common fragment with the OS overlay. */ -}}
 {{- $overlay := "claude/unix.json" -}}

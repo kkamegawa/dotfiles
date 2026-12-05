@@ -1,0 +1,24 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /*
+  Keep the GitHub Copilot CLI settings app-owned and only drop the marketplaces and
+  plugins registered by the retired APM publisher (apm-p-*). Marketplaces and plugins
+  are registered by run_after_60-sync-agent-plugins. See docs/architecture.md.
+*/ -}}
+{{- if not (trim .chezmoi.stdin) -}}
+{}
+{{- else -}}
+{{- $current := .chezmoi.stdin | fromJson -}}
+{{- $enabledPlugins := get $current "enabledPlugins" -}}
+{{- if kindIs "map" $enabledPlugins -}}
+  {{- range $key, $_ := $enabledPlugins -}}
+    {{- if regexMatch `@apm-p-[0-9A-Za-z]+$` $key -}}{{- $_ := unset $enabledPlugins $key -}}{{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $knownMarketplaces := get $current "extraKnownMarketplaces" -}}
+{{- if kindIs "map" $knownMarketplaces -}}
+  {{- range $key, $_ := $knownMarketplaces -}}
+    {{- if regexMatch `^apm-p-[0-9A-Za-z]+$` $key -}}{{- $_ := unset $knownMarketplaces $key -}}{{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $current | toPrettyJson | trim }}
+{{- end }}
