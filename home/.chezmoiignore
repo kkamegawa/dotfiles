@@ -50,5 +50,6 @@
 {{ end }}
 
 {{ if .isDevContainer }}
-private_dot_ssh
+.ssh
+.ssh/**
 {{ end }}
