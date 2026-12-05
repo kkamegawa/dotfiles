@@ -37,3 +37,7 @@ agentPlugins:
       repo: Azure/azure-functions-skills
       plugins:
         - azure-functions-skills
+    - name: yomiyasu
+      repo: nanaism/yomiyasu
+      plugins:
+        - yomiyasu
