@@ -2,6 +2,7 @@
 # Linux/macOS: run_after_60-sync-agent-plugins.sh
 # Register the plugin marketplaces declared in .chezmoidata/agent-plugins.yaml with
 # GitHub Copilot CLI and Codex, refresh them, and install the listed plugins.
+# Copilot plugins that are already installed are updated instead of reinstalled.
 # Claude Code is configured declaratively through its settings file and is not handled here.
 # Runs on every chezmoi apply. Fail-soft: every failing step prints a warning, the run
 # continues, and the script always exits 0. See docs/architecture.md.
@@ -37,16 +38,28 @@ targets_tool() {
   return 1
 }
 
-# Succeeds when the given text contains the name as a whole token. Hyphens, dots and
-# underscores count as part of a token so that "foo" never matches "foo-bar".
-contains_word() {
-  printf '%s\n' "$1" | awk -v want="$2" '
+# contains_token TEXT TOKEN SEPARATOR: succeeds when TEXT contains TOKEN as a whole token,
+# where SEPARATOR is an awk regex matching the characters that separate tokens.
+contains_token() {
+  printf '%s\n' "$1" | awk -v want="$2" -v sep="$3" '
     {
-      gsub(/[^A-Za-z0-9._-]+/, " ")
+      gsub(sep, " ")
       for (i = 1; i <= NF; i++) if ($i == want) { found = 1; exit }
     }
     END { exit found ? 0 : 1 }
   '
+}
+
+# Succeeds when the given text contains the name as a whole token. Hyphens, dots and
+# underscores count as part of a token so that "foo" never matches "foo-bar".
+contains_word() {
+  contains_token "$1" "$2" '[^A-Za-z0-9._-]+'
+}
+
+# Succeeds when the given text contains a plugin reference ("plugin@marketplace") as a
+# whole token; "@" is also part of the token so that "p@m" never matches "p@m-extra".
+contains_plugin_ref() {
+  contains_token "$1" "$2" '[^A-Za-z0-9._@-]+'
 }
 
 sync_copilot() {
@@ -60,6 +73,13 @@ sync_copilot() {
     printf '%s\n' "$registered" >&2
     fail "copilot plugin marketplace list failed; skipping GitHub Copilot CLI plugins."
     return
+  fi
+
+  installed_known=1
+  if ! installed=$(copilot plugin list </dev/null 2>&1); then
+    printf '%s\n' "$installed" >&2
+    warn "copilot plugin list failed; installing every declared Copilot plugin instead of updating."
+    installed_known=0
   fi
 
   # The loop reads from a here-document (not a pipe) so FAILURES survives the loop.
@@ -89,9 +109,17 @@ sync_copilot() {
     IFS=$old_ifs
     for plugin in "$@"; do
       [ -n "$plugin" ] || continue
-      echo "==> Installing Copilot plugin: $plugin@$name"
-      if ! copilot plugin install "$plugin@$name" </dev/null; then
-        fail "Failed to install Copilot plugin $plugin@$name."
+      reference="$plugin@$name"
+      if [ "$installed_known" -eq 1 ] && contains_plugin_ref "$installed" "$reference"; then
+        echo "==> Updating Copilot plugin: $reference"
+        if ! copilot plugin update "$reference" </dev/null; then
+          fail "Failed to update Copilot plugin $reference."
+        fi
+      else
+        echo "==> Installing Copilot plugin: $reference"
+        if ! copilot plugin install "$reference" </dev/null; then
+          fail "Failed to install Copilot plugin $reference."
+        fi
       fi
     done
   done <<EOF

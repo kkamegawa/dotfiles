@@ -5,6 +5,10 @@
 # matches the recorded SHA-256, prunes the folders that become empty, and finally deletes
 # the APM state folder. The apm-p-* entries in the Claude Code and GitHub Copilot CLI
 # settings are removed by their modify_settings.json templates.
+# Entries outside the home folder, modified files, and files reached through a symlink,
+# junction or other reparse point (on the file or any folder between the home folder and
+# the file) are preserved. Read, hash and delete errors are failures: when any occur the
+# state folder and its ledger are kept so the cleanup can be retried manually.
 # Fail-soft: problems are reported as warnings and the script always exits 0.
 # Works on PowerShell 7 and Windows PowerShell 5.1.
 
@@ -56,8 +60,34 @@ function Test-StrictlyUnder {
   return $Path.StartsWith($Root + $separator, $pathComparison)
 }
 
+# Succeeds when the existing item at Path is a symlink, junction or other reparse point.
+# A missing item is not a link. Errors other than "missing" propagate to the caller.
+function Test-ReparsePoint {
+  param([Parameter(Mandatory = $true)] [string] $Path)
+  if (-not (Test-Path -LiteralPath $Path)) {
+    return $false
+  }
+  $item = Get-Item -LiteralPath $Path -Force
+  return [bool]($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)
+}
+
+# Return the first folder strictly between the home folder and Path that is a link, or
+# $null when there is none. Following such a folder could delete files outside the profile.
+function Get-LinkedAncestor {
+  param([Parameter(Mandatory = $true)] [string] $Path)
+  $current = [System.IO.Path]::GetDirectoryName($Path)
+  while ($current -and (Test-StrictlyUnder $current $homeFull)) {
+    if (Test-ReparsePoint -Path $current) {
+      return $current
+    }
+    $current = [System.IO.Path]::GetDirectoryName($current)
+  }
+  return $null
+}
+
 # Remove empty folders above a deleted file while they are strictly under one of the
-# managed roots. The roots themselves and ~/.agents/skills are always kept.
+# managed roots. The roots themselves and ~/.agents/skills are always kept, and a linked
+# folder is never removed or entered.
 function Remove-EmptyParentFolder {
   [CmdletBinding(SupportsShouldProcess = $true)]
   param([Parameter(Mandatory = $true)] [string] $Path)
@@ -65,9 +95,10 @@ function Remove-EmptyParentFolder {
   while ($current) {
     if (@($stops | Where-Object { Test-PathEqual $current $_ }).Count -gt 0) { break }
     if (@($roots | Where-Object { Test-StrictlyUnder $current $_ }).Count -eq 0) { break }
-    if (@(Get-ChildItem -LiteralPath $current -Force -ErrorAction SilentlyContinue).Count -gt 0) { break }
-    if (-not $PSCmdlet.ShouldProcess($current, 'Remove empty folder')) { break }
     try {
+      if (Test-ReparsePoint -Path $current) { break }
+      if (@(Get-ChildItem -LiteralPath $current -Force -ErrorAction SilentlyContinue).Count -gt 0) { break }
+      if (-not $PSCmdlet.ShouldProcess($current, 'Remove empty folder')) { break }
       Remove-Item -LiteralPath $current -Force
     } catch {
       break
@@ -77,7 +108,9 @@ function Remove-EmptyParentFolder {
 }
 
 $deleted = 0
-$kept = 0
+$preserved = 0
+$missing = 0
+$failed = 0
 $entries = if ($null -eq $files) { @() } else { @($files.PSObject.Properties) }
 foreach ($entry in $entries) {
   $path = [string]$entry.Name
@@ -86,32 +119,53 @@ foreach ($entry in $entries) {
     -not (@($path -split '[\\/]') -contains '..') -and (Test-StrictlyUnder $path $homeFull)
   if (-not $safe) {
     Write-Warning "Keeping ledger entry outside the home folder: $path"
-    $kept++
+    $preserved++
     continue
   }
 
   try {
-    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-    if ($null -eq $item) {
+    $linkedAncestor = Get-LinkedAncestor -Path $path
+    if ($linkedAncestor) {
+      Write-Warning "Keeping $path because $linkedAncestor is a symlink, junction or reparse point."
+      $preserved++
       continue
     }
-    if ($item.PSIsContainer -or ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-      $kept++
+    if (-not (Test-Path -LiteralPath $path)) {
+      $missing++
+      continue
+    }
+    $item = Get-Item -LiteralPath $path -Force
+    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+      Write-Warning "Keeping $path because it is a symlink, junction or reparse point."
+      $preserved++
+      continue
+    }
+    if ($item.PSIsContainer) {
+      Write-Warning "Keeping $path because it is a folder, not a file."
+      $preserved++
       continue
     }
     $current = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
     if (-not [string]::Equals($current, $recorded, [System.StringComparison]::OrdinalIgnoreCase)) {
       Write-Output "==> Keeping modified file: $path"
-      $kept++
+      $preserved++
       continue
     }
     Remove-Item -LiteralPath $path -Force
-    $deleted++
-    Remove-EmptyParentFolder -Path $path
   } catch {
     Write-Warning "Cannot remove ${path}: $_"
-    $kept++
+    $failed++
+    continue
   }
+  $deleted++
+  Remove-EmptyParentFolder -Path $path
+}
+
+$summary = "$deleted file(s) deleted, $preserved preserved, $missing already missing, $failed failed"
+if ($failed -gt 0) {
+  Write-Warning "APM profile cleanup finished with failures: $summary."
+  Write-Warning "The state folder $stateDir and its ledger were kept. Fix the problems above and rerun this script manually to retry the cleanup."
+  exit 0
 }
 
 try {
@@ -121,5 +175,5 @@ try {
   Write-Warning "Cannot delete the APM state folder ${stateDir}: $_"
 }
 
-Write-Output "==> APM profile cleanup finished: $deleted file(s) deleted, $kept file(s) kept"
+Write-Output "==> APM profile cleanup finished: $summary"
 exit 0

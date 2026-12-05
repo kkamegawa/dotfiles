@@ -411,6 +411,9 @@ class ClaudeMergeTest(MergeTestCase):
                     "enabledPlugins": {
                         "x@inline": True,
                         "azure@apm-p-0ce338d3": True,
+                        "azure-sql-database-container@apm-p-0ce338d3": False,
+                        "winappcli@apm-p-0ce338d3": False,
+                        "winappcli@win-dev-skills": True,
                         "winui@win-dev-skills": False,
                     },
                     "extraKnownMarketplaces": {
@@ -447,6 +450,11 @@ class ClaudeMergeTest(MergeTestCase):
         self.assertFalse(plugins["winui@win-dev-skills"])
         # Entries left behind by the retired APM publisher are removed.
         self.assertFalse(any(key.endswith("@apm-p-0ce338d3") for key in plugins))
+        # A plugin disabled under APM stays disabled under its native marketplace,
+        # unless the native entry already carries an explicit choice.
+        self.assertTrue(plugins["azure@azure-skills"])
+        self.assertFalse(plugins["azure-sql-database-container@azure-sql-database-container"])
+        self.assertTrue(plugins["winappcli@win-dev-skills"])
         marketplaces = data["extraKnownMarketplaces"]
         self.assertNotIn("apm-p-0ce338d3", marketplaces)
         self.assertEqual(

@@ -6,6 +6,10 @@
 # matches the recorded SHA-256, prunes the folders that become empty, and finally deletes
 # the APM state folder. The apm-p-* entries in the Claude Code and GitHub Copilot CLI
 # settings are removed by their modify_settings.json templates.
+# Entries outside the home folder, modified files, and files reached through a symlink
+# (on the file or any folder between the home folder and the file) are preserved. Read,
+# hash and delete errors are failures: when any occur the state folder and its ledger are
+# kept so the cleanup can be retried manually.
 # Fail-soft: problems are reported as warnings and the script always exits 0.
 
 set -u
@@ -24,7 +28,8 @@ fi
 echo "==> Removing the retired APM profile recorded in $LEDGER"
 
 # Python implementation: reads the ledger, deletes matching files, prunes empty folders and
-# prints "<deleted> <kept>" as its last line. Exit status 2 means the ledger was unreadable.
+# prints "<deleted> <preserved> <missing> <failed>" as its last line. Exit status 2 means
+# the ledger was unreadable.
 PY_CLEANUP='
 import hashlib, json, os, sys
 
@@ -45,48 +50,70 @@ stops = set(roots) | {os.path.join(home, ".agents", "skills")}
 def under_root(path):
     return path not in stops and any(path.startswith(root + os.sep) for root in roots)
 
-def prune(path):
+def linked_ancestor(path):
+    # First folder strictly between the home folder and path that is a symlink, or None.
     current = os.path.dirname(path)
-    while under_root(current):
+    while current.startswith(home + os.sep):
+        if os.path.islink(current):
+            return current
+        current = os.path.dirname(current)
+    return None
+
+def prune(path):
+    # Never enter or remove a linked folder.
+    current = os.path.dirname(path)
+    while under_root(current) and not os.path.islink(current):
         try:
             os.rmdir(current)
         except OSError:
             break
         current = os.path.dirname(current)
 
-deleted = kept = 0
+deleted = preserved = missing = failed = 0
 for path, recorded in files.items():
     safe = (isinstance(path, str) and isinstance(recorded, str) and os.path.isabs(path)
             and ".." not in path.split(os.sep) and path.startswith(home + os.sep))
     if not safe:
         print("warning: keeping ledger entry outside the home folder: %r" % (path,), file=sys.stderr)
-        kept += 1
+        preserved += 1
         continue
-    if os.path.islink(path) or not os.path.isfile(path):
-        if os.path.lexists(path):
-            kept += 1
+    link = linked_ancestor(path)
+    if link is not None:
+        print("warning: keeping %s because %s is a symlink" % (path, link), file=sys.stderr)
+        preserved += 1
+        continue
+    if os.path.islink(path):
+        print("warning: keeping %s because it is a symlink" % path, file=sys.stderr)
+        preserved += 1
+        continue
+    if not os.path.lexists(path):
+        missing += 1
+        continue
+    if not os.path.isfile(path):
+        print("warning: keeping %s because it is not a regular file" % path, file=sys.stderr)
+        preserved += 1
         continue
     try:
         with open(path, "rb") as handle:
             current = hashlib.sha256(handle.read()).hexdigest()
     except OSError as exc:
         print("warning: cannot read %s: %s" % (path, exc), file=sys.stderr)
-        kept += 1
+        failed += 1
         continue
     if current != recorded.lower():
         print("==> Keeping modified file: %s" % path)
-        kept += 1
+        preserved += 1
         continue
     try:
         os.remove(path)
     except OSError as exc:
         print("warning: cannot delete %s: %s" % (path, exc), file=sys.stderr)
-        kept += 1
+        failed += 1
         continue
     deleted += 1
     prune(path)
 
-print("%d %d" % (deleted, kept))
+print("%d %d %d %d" % (deleted, preserved, missing, failed))
 '
 
 sha256_of() {
@@ -99,8 +126,26 @@ sha256_of() {
   fi
 }
 
+# Print the first folder strictly between $HOME and the given path that is a symlink and
+# succeed; fail when there is none.
+linked_ancestor() {
+  ancestor=$(dirname "$1")
+  while :; do
+    case "$ancestor" in
+      "$HOME/"*) ;;
+      *) return 1 ;;
+    esac
+    if [ -L "$ancestor" ]; then
+      printf '%s\n' "$ancestor"
+      return 0
+    fi
+    ancestor=$(dirname "$ancestor")
+  done
+}
+
 # Remove empty folders above a deleted file while they are strictly under one of the
-# managed roots. The roots themselves and ~/.agents/skills are always kept.
+# managed roots. The roots themselves and ~/.agents/skills are always kept, and a linked
+# folder is never removed or entered.
 prune_dirs() {
   current=$(dirname "$1")
   while :; do
@@ -109,6 +154,7 @@ prune_dirs() {
       "$HOME/.agents/"* | "$HOME/.copilot/"* | "$HOME/.claude/"* | "$HOME/.github/"*) ;;
       *) break ;;
     esac
+    [ ! -L "$current" ] || break
     rmdir "$current" 2>/dev/null || break
     current=$(dirname "$current")
   done
@@ -126,7 +172,9 @@ cleanup_with_jq() {
   fi
 
   deleted=0
-  kept=0
+  preserved=0
+  missing=0
+  failed=0
   tab=$(printf '\t')
   while IFS=$tab read -r path recorded; do
     [ -n "$path" ] || continue
@@ -137,29 +185,42 @@ cleanup_with_jq() {
     esac
     if [ "$safe" -ne 1 ]; then
       warn "Keeping ledger entry outside the home folder: $path"
-      kept=$((kept + 1))
+      preserved=$((preserved + 1))
       continue
     fi
-    if [ -L "$path" ] || [ ! -f "$path" ]; then
-      if [ -e "$path" ] || [ -L "$path" ]; then
-        kept=$((kept + 1))
-      fi
+    if link=$(linked_ancestor "$path"); then
+      warn "Keeping $path because $link is a symlink"
+      preserved=$((preserved + 1))
+      continue
+    fi
+    if [ -L "$path" ]; then
+      warn "Keeping $path because it is a symlink"
+      preserved=$((preserved + 1))
+      continue
+    fi
+    if [ ! -e "$path" ]; then
+      missing=$((missing + 1))
+      continue
+    fi
+    if [ ! -f "$path" ]; then
+      warn "Keeping $path because it is not a regular file"
+      preserved=$((preserved + 1))
       continue
     fi
     if ! current=$(sha256_of "$path") || [ -z "$current" ]; then
       warn "Cannot hash $path"
-      kept=$((kept + 1))
+      failed=$((failed + 1))
       continue
     fi
     recorded=$(printf '%s' "$recorded" | tr -d '\r' | tr 'A-F' 'a-f')
     if [ "$current" != "$recorded" ]; then
       echo "==> Keeping modified file: $path"
-      kept=$((kept + 1))
+      preserved=$((preserved + 1))
       continue
     fi
-    if ! rm -f "$path"; then
+    if ! rm -f "$path" || [ -e "$path" ]; then
       warn "Cannot delete $path"
-      kept=$((kept + 1))
+      failed=$((failed + 1))
       continue
     fi
     deleted=$((deleted + 1))
@@ -167,7 +228,7 @@ cleanup_with_jq() {
   done <<EOF
 $entries
 EOF
-  echo "$deleted $kept"
+  echo "$deleted $preserved $missing $failed"
 }
 
 if command -v python3 >/dev/null 2>&1; then
@@ -188,11 +249,29 @@ if [ "$status" -ne 0 ]; then
   exit 0
 fi
 
-# Everything but the last line is progress output; the last line is "<deleted> <kept>".
+# Everything but the last line is progress output; the last line holds the counts.
 printf '%s\n' "$counts" | sed '$d'
 summary=$(printf '%s\n' "$counts" | tail -n 1)
-deleted=${summary% *}
-kept=${summary#* }
+case "$summary" in
+  *[!0-9\ ]* | "")
+    warn "APM profile cleanup returned unexpected output; the state folder $STATE_DIR was kept."
+    exit 0
+    ;;
+esac
+# The summary holds only digits and spaces, so word splitting is safe.
+# shellcheck disable=SC2086
+set -- $summary
+deleted=${1:-0}
+preserved=${2:-0}
+missing=${3:-0}
+failed=${4:-0}
+result="$deleted file(s) deleted, $preserved preserved, $missing already missing, $failed failed"
+
+if [ "$failed" -gt 0 ]; then
+  warn "APM profile cleanup finished with failures: $result."
+  warn "The state folder $STATE_DIR and its ledger were kept. Fix the problems above and rerun this script manually to retry the cleanup."
+  exit 0
+fi
 
 if rm -rf "$STATE_DIR"; then
   echo "==> Removed the APM state folder $STATE_DIR"
@@ -200,5 +279,5 @@ else
   warn "Cannot delete the APM state folder $STATE_DIR"
 fi
 
-echo "==> APM profile cleanup finished: $deleted file(s) deleted, $kept file(s) kept"
+echo "==> APM profile cleanup finished: $result"
 exit 0

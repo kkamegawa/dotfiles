@@ -106,14 +106,14 @@ PostCompact と UserPromptSubmit は .NET 10 のファイルベースプログ�
 
 - 利用するマーケットプレースと有効にするプラグインは `home/.chezmoidata/agent-plugins.yaml` に一元宣言する。対象は tfsugjp/skills、microsoft/azure-skills、microsoft/win-dev-skills、dotnet/skills、microsoft/azure-sql-database-container、Azure/azure-functions-skills の6つ。microsoft/skills は microsoft/azure-skills とプラグインが重複するため登録しない
 - 各エントリはマーケットプレース名（各リポジトリの `marketplace.json` の `name`）、GitHub リポジトリ、有効にするプラグイン、対象ツール（`claude` / `copilot` / `codex`、省略時はすべて）、Codex 用の sparse checkout パス（`codexSparse`、任意）を持つ。Codex はマーケットプレースの clone を 30 秒で打ち切るため、dotnet/skills のような大きなリポジトリはマーケットプレース定義と使うプラグインのフォルダーだけを sparse checkout する。3つのツールはいずれも `.claude-plugin/marketplace.json` 形式のマーケットプレースを読める
-- Claude Code: `modify_settings.json` が宣言を `extraKnownMarketplaces`（GitHub ソース）へ展開し、宣言したプラグインの `enabledPlugins` を未設定の場合だけ `true` にする。明示的な `true` / `false` は保持する。取得と更新は Claude Code 自身が行う。`claude plugin marketplace add` は設定の宣言と衝突するため使わない
+- Claude Code: `modify_settings.json` が宣言を `extraKnownMarketplaces`（GitHub ソース）へ展開し、宣言したプラグインの `enabledPlugins` を未設定の場合だけ `true` にする（旧 APM の `apm-p-*` で `false` にしていた同名プラグインは `false` にする）。明示的な `true` / `false` は保持する。取得と更新は Claude Code 自身が行う。`claude plugin marketplace add` は設定の宣言と衝突するため使わない
 - GitHub Copilot CLI と Codex: `run_after_60-sync-agent-plugins.{sh,ps1}` が `chezmoi apply` / `chezmoi update` のたびに各ツールの `plugin` CLI で登録・更新・インストールする
-  - Copilot: 未登録のマーケットプレースは `copilot plugin marketplace add`、登録済みは `copilot plugin marketplace update` で更新し、`copilot plugin install <plugin>@<marketplace>` を実行する
+  - Copilot: 未登録のマーケットプレースは `copilot plugin marketplace add`、登録済みは `copilot plugin marketplace update` で更新する。プラグインは `copilot plugin list` でインストール済みなら `copilot plugin update <plugin>@<marketplace>`、未インストールなら `copilot plugin install <plugin>@<marketplace>` を実行する。Windows ではツールが同じ `chezmoi apply` の前段でインストールされた場合に備え、CLI を探す前に永続化された PATH を読み直す
   - Codex: `codex plugin marketplace add`（登録済みでも成功する。設定に記録のない古いスナップショットが残っていて「別のソースから追加済み」で失敗した場合は、宣言を正として `codex plugin marketplace remove` してから追加し直す）の後に `codex plugin marketplace upgrade` で更新し、未インストールのプラグインだけ `codex plugin add <plugin>@<marketplace>` を実行する。インストール済みかは `~/.codex/plugins/cache/<marketplace>/<plugin>` の有無で判定する
   - CLI が PATH にないツールは警告してスキップする。個々の登録・インストールの失敗は警告して残りを続行し、最後に失敗件数を表示して終了コード 0 で終わる。1件の失敗で `chezmoi apply` 全体を止めない
 - 宣言から外したマーケットプレースやプラグインは自動で削除しない。不要になったものは各ツールの `plugin` コマンドで削除する
 - Copilot 向けの script-author 委任指示は `home/dot_copilot/instructions/script-author.instructions.md` で管理し、別リポジトリには依存しない
-- 旧 APM 構成の後片付けとして、`run_once_after_65-remove-apm-profile.{sh,ps1}` が1回だけ、`~/.config/apm-profile/ownership.json` に記録されたファイルのうちハッシュが一致するものを削除し、`~/.config/apm-profile/` を削除する。`apm-p-*` マーケットプレースとプラグインの設定は、Claude Code では `home/dot_claude/modify_settings.json`、Copilot CLI では `home/dot_copilot/modify_settings.json` が毎回取り除き（Copilot の設定ファイルで宣言されたマーケットプレースは `copilot plugin marketplace remove` では削除できないため）、`~/apm.yml` は `home/.chezmoiremove` で削除する
+- 旧 APM 構成の後片付けとして、`run_once_after_65-remove-apm-profile.{sh,ps1}` が1回だけ、`~/.config/apm-profile/ownership.json` に記録されたファイルのうちハッシュが一致するものを削除し、`~/.config/apm-profile/` を削除する。ホーム配下でパスの途中にシンボリックリンクやジャンクションを含むファイルは削除しない。読み取りや削除に失敗したファイルがあれば台帳を残し、手動での再実行を促す。`apm-p-*` マーケットプレースとプラグインの設定は、Claude Code では `home/dot_claude/modify_settings.json`、Copilot CLI では `home/dot_copilot/modify_settings.json` が毎回取り除き（Copilot の設定ファイルで宣言されたマーケットプレースは `copilot plugin marketplace remove` では削除できないため）、`~/apm.yml` は `home/.chezmoiremove` で削除する
 
 ### GitHub Actions（仕様変更ウォッチ）
 
