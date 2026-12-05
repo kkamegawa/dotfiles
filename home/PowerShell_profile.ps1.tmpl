@@ -48,21 +48,9 @@ foreach ($p in $misePaths) {
   }
 }
 
-# APM profile-managed directories
+# XDG
 if (-not $env:XDG_CONFIG_HOME -or [string]::IsNullOrWhiteSpace($env:XDG_CONFIG_HOME)) {
   $env:XDG_CONFIG_HOME = "$HOME/.config"
-}
-
-if (-not $env:APM_PROFILE_HOME -or [string]::IsNullOrWhiteSpace($env:APM_PROFILE_HOME)) {
-  $env:APM_PROFILE_HOME = "$($env:XDG_CONFIG_HOME)/apm"
-}
-
-if (-not $env:APM_AGENTS_DIR -or [string]::IsNullOrWhiteSpace($env:APM_AGENTS_DIR)) {
-  $env:APM_AGENTS_DIR = "$($env:APM_PROFILE_HOME)/agents"
-}
-
-if (-not $env:APM_SKILLS_DIR -or [string]::IsNullOrWhiteSpace($env:APM_SKILLS_DIR)) {
-  $env:APM_SKILLS_DIR = "$($env:APM_PROFILE_HOME)/skills"
 }
 
 # mise activate（対話 PowerShell）

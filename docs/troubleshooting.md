@@ -105,43 +105,47 @@ ssh-add -L
 
 ---
 
-## APM
+## AI エージェントのプラグイン
 
-### `chezmoi apply` 後に APM のプロファイルが更新されない
+### Copilot CLI / Codex にプラグインが入らない
+
+`chezmoi apply` の出力で `run_after_60-sync-agent-plugins` の警告と、最後の失敗件数を確認します。CLI が PATH にないツールはスキップされます。
 
 ```sh
-# APM CLI と Python が使えるか確認
-apm --version
-python3 --version
-
-# GitHub 認証を確認
+# CLI と GitHub 認証を確認
+copilot --version
+codex --version
 gh auth status
 
-# ステージングと反映を再実行
+# 登録済みのマーケットプレースとプラグインを確認
+copilot plugin marketplace list
+copilot plugin list
+codex plugin marketplace list
+
+# 同期を再実行
 chezmoi apply
 ```
-
-Windows PowerShell 7:
 
 ```powershell
-# APM CLI と Python が使えるか確認
-apm --version
-python --version
-
-# GitHub 認証を確認し、ステージングと反映を再実行
+# CLI と GitHub 認証を確認
+copilot --version
+codex --version
 gh auth status
+
+# 登録済みのマーケットプレースとプラグインを確認
+copilot plugin marketplace list
+copilot plugin list
+codex plugin marketplace list
+
+# 同期を再実行
 chezmoi apply
 ```
 
-APM CLI、マニフェスト、Python が見つからない場合、フックは警告を出して更新をスキップします。APM の取得または検証が失敗した場合、既存のユーザープロファイルは変更されません。必要なツールをインストールするか認証を直してから、`chezmoi apply` を再実行してください。
+Codex でプラグインの更新がファイルのロックで失敗する場合は、Codex のセッションをすべて終了してから `chezmoi apply` を再実行してください。
 
-### 「未対応の APM 成果物です」で反映が中止される
+### Claude Code にプラグインが入らない
 
-APM が新しい種類の成果物を出力すると、フックは安全のため反映を中止します。ネイティブプラグイン（`.agents/plugins`）と、`.claude/settings.json`・`.github/copilot/settings.json` の `extraKnownMarketplaces` と `enabledPlugins` は反映対象です。それ以外のパスや設定キーが表示された場合は、`home/dot_config/apm-profile/apm-profile-publish.py` の対応を追加するか、issue を作成してください。
-
-### APM の反映が競合で中止される
-
-反映先に所有権のないファイル、手動編集された APM 管理ファイル、または想定外のシンボリックリンクがある場合、フックは上書きを中止します。エラーに表示されたパスを確認し、必要なファイルをバックアップしたうえで競合を解消してから、もう一度 `chezmoi apply` を実行してください。所有台帳 `~/.config/apm-profile/ownership.json` を手動で編集・削除しないでください。
+Claude Code は `~/.claude/settings.json` の `extraKnownMarketplaces` と `enabledPlugins` を読み、起動時に取得します。新しいセッションを開始するか `/reload-plugins` を実行してください。`claude plugin marketplace add` で同じ名前を別のソースから追加しようとすると、設定の宣言と一致しないためエラーになります。追加・変更は `home/.chezmoidata/agent-plugins.yaml` で行ってください。
 
 ---
 

@@ -140,18 +140,24 @@ git log --show-signature -1
 
 ---
 
-## APM の操作
+## AI エージェントのプラグイン
 
-`chezmoi apply` / `chezmoi update` のたびに APM 更新フックが動きます。再試行する場合も `apm install` ではなく、`chezmoi apply` を実行してください。
+マーケットプレースと有効にするプラグインは `home/.chezmoidata/agent-plugins.yaml` で宣言します。追加・削除するときはこのファイルを編集して `chezmoi apply` を実行してください。
 
-フックは `~/apm.yml` を一時候補フォルダーにコピーし、`apm install --refresh --root <候補フォルダー> --target claude,codex,copilot` で依存関係を更新します。取得と出力の検証が成功した後にだけ、候補の実ファイルを各ツールのユーザープロファイルへコピーします。
+- Claude Code: `~/.claude/settings.json` の `extraKnownMarketplaces` と `enabledPlugins` に反映されます。取得は Claude Code が行うので、新しいセッションを開始するか `/reload-plugins` を実行してください。個別に無効にしたい場合は `enabledPlugins` を `false` にすれば、`chezmoi apply` 後も保持されます
+- GitHub Copilot CLI と Codex: `chezmoi apply` / `chezmoi update` のたびに `run_after_60-sync-agent-plugins` が各ツールの `plugin` CLI でマーケットプレースを登録・更新し、プラグインをインストールします。一部が失敗しても警告を出して残りを続け、`chezmoi apply` は止まりません。再試行は `chezmoi apply` を再実行してください
 
-- Codex と Copilot の共有スキル: `~/.agents/skills`
-- Claude Code のスキル・エージェント・ルール・コマンド: `~/.claude/`
-- Copilot のエージェント、指示、フック、カスタム指示、MCP サーバー設定: `~/.copilot/`
-- Visual Studio との互換用エージェント: `~/.github/agents`（シンボリックリンクではなく実ファイル）
+宣言から外したマーケットプレースやプラグインは自動では削除されません。不要になったものは各ツールで削除してください。
 
-Copilot の MCP サーバーは `~/.copilot/mcp-config.json` の `mcpServers` に名前単位で統合し、APM が所有する項目だけを更新します。ネイティブプラグインは `~/.agents/plugins` へコピーし、`~/.claude/settings.json` と `~/.copilot/settings.json` の `extraKnownMarketplaces`・`enabledPlugins` へ絶対パスで登録します。反映後は新しいセッションを開始するか、Claude で `/reload-plugins` を実行してください。APM の取得に失敗した場合は、既存のユーザープロファイルを変更しません。反映先の競合や未対応の出力がある場合は処理を中止し、既存ファイルを自動削除しません。
+```bash
+copilot plugin uninstall <plugin>@<marketplace>
+codex plugin remove <plugin>@<marketplace>
+```
+
+```powershell
+copilot plugin uninstall <plugin>@<marketplace>
+codex plugin remove <plugin>@<marketplace>
+```
 
 ---
 
@@ -188,7 +194,6 @@ Issue には失敗した job 名、Actions run URL、確認対象ファイルを
 - `chezmoi`
 - `mise`
 - `uv`
-- `APM`
 - Microsoft DSC / WinGet Configuration の公式ドキュメントと schema
 
 検知条件は `reference\ci\tool-spec-watch.json` に置いています。

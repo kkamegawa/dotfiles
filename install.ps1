@@ -5,7 +5,7 @@
 #   1. Apply dotfiles with chezmoi.
 #   2. Configure the Windows environment with WinGet Configuration.
 #   3. Install tools with mise.
-#   4. Apply Copilot CLI configuration with APM.
+# Agent plugin marketplaces are registered by chezmoi run_after scripts.
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -44,4 +44,3 @@ Write-Output ""
 Write-Output '==> Setup complete. Run the following commands next:'
 Write-Output '    gh auth login'
 Write-Output '    mise install'
-Write-Output '    apm install'

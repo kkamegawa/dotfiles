@@ -93,19 +93,6 @@
       ]
     },
     {
-      "id": "apm",
-      "displayName": "APM",
-      "kind": "github-release",
-      "repo": "github/apm",
-      "knownVersion": "v2.6.4",
-      "alertOnAnyVersionChange": true,
-      "impactFiles": [
-        "apm.yml",
-        "README.md",
-        "docs\\operations.md"
-      ]
-    },
-    {
       "id": "winget-configuration-docs",
       "displayName": "Microsoft DSC / WinGet Configuration docs",
       "kind": "web-page",

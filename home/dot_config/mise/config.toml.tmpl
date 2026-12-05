@@ -98,7 +98,6 @@ auto = true
 "winget:junegunn.fzf" = { os = ["windows"] }
 "winget:kkamegawa.lastexecrecord" = { os = ["windows"] }
 "winget:kkamegawa.syncwingetlink" = { os = ["windows"] }
-"winget:Microsoft.APM" = { os = ["windows"] }
 "winget:Microsoft.Azd" = { os = ["windows"] }
 "winget:Microsoft.Azure.AZCopy.10" = { os = ["windows"] }
 "winget:Microsoft.Azure.StorageExplorer" = { os = ["windows"] }
@@ -161,7 +160,6 @@ azure-cli = { version = "latest", with = ["pip"], uvx_args = "--python 3.14" }
 {{ end }}
 {{ if or (eq .chezmoi.os "darwin") (eq .chezmoi.os "linux") }}
 go = "latest"
-"github:microsoft/apm" = { version = "latest", asset_pattern = "apm-{{ .chezmoi.os }}-{{ if eq .chezmoi.arch "arm64" }}arm64{{ else }}x86_64{{ end }}.tar.gz" }
 {{ end }}
 
 {{ if eq .chezmoi.os "darwin" }}
@@ -175,23 +173,6 @@ bin_path = "bin"
 postinstall = 'make -C "$MISE_TOOL_INSTALL_PATH" install PREFIX="$MISE_TOOL_INSTALL_PATH" MANDIR="$MISE_TOOL_INSTALL_PATH/share/man"'
 
 {{ end }}
-
-[tasks.marketplace-sync]
-description = "Register/update the tfsugjp Claude Code skills marketplace and enable user-scope plugins."
-run = '''
-claude plugin marketplace add tfsugjp/skills --scope user || claude plugin marketplace update tfsugjp-agent-skills
-claude plugin install github-plan-wiki@tfsugjp-agent-skills -s user -y
-claude plugin install dependabot-safe-merge@tfsugjp-agent-skills -s user -y
-claude plugin install azure-devops-toolkit@tfsugjp-agent-skills -s user -y
-codex plugin marketplace add tfsugjp/skills --scope user || codex plugin marketplace update tfsugjp-agent-skills
-codex plugin install github-plan-wiki@tfsugjp-agent-skills -s user -y
-codex plugin install dependabot-safe-merge@tfsugjp-agent-skills -s user -y
-codex plugin install azure-devops-toolkit@tfsugjp-agent-skills -s user -y
-copilot plugin marketplace add tfsugjp/skills --scope user || copilot plugin marketplace update tfsugjp-agent-skills
-copilot plugin install github-plan-wiki@tfsugjp-agent-skills -s user -y
-copilot plugin install dependabot-safe-merge@tfsugjp-agent-skills -s user -y
-copilot plugin install azure-devops-toolkit@tfsugjp-agent-skills -s user -y
-'''
 
 [tasks.clean-old-pwsh-modules]
 description = "Remove old Azure, Microsoft Entra, and Microsoft Graph PowerShell module versions."

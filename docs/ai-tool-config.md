@@ -93,6 +93,8 @@ macOS overlay は `~/.local/share/mise`、`~/.config/mise`、`~/.dotnet`、`~/.n
 
 MCP サーバー名はツール名に含まれる（`permissions.allow` の `mcp__microsoft-learn__*`）ため、サーバーはその名前で登録する必要があります。`~/.claude.json` はセッション状態を含むため、このリポジトリでは管理しません。`home/run_after_70-setup-claude-mcp.{sh,ps1}` が、ユーザースコープの `microsoft-learn` サーバーが未登録なら `chezmoi apply` のたびに登録し、`claude` が PATH にない場合はスキップします。
 
+プラグインのマーケットプレースは `home/.chezmoidata/agent-plugins.yaml` で宣言します。Claude Code では、宣言したマーケットプレースを `extraKnownMarketplaces` にリポジトリ所有として展開し、宣言したプラグインの `enabledPlugins` は未設定のときだけ `true` を入れます（`enabledPlugins` の値はローカル所有のまま）。旧 APM が登録した `apm-p-*` のマーケットプレースとプラグインのキーは取り除きます。Copilot CLI と Codex は `run_after_60-sync-agent-plugins.{sh,ps1}` が各ツールの `plugin` CLI で登録するため、Codex の `marketplaces.*` と `plugins.*` は引き続きアプリ所有です。
+
 ### sandbox 外で実行する git / gh
 
 認証情報マネージャー（キーチェーン、GUI）と `gh` の TLS 信頼ストアは sandbox 内で遮断され、.NET は固定の作業ディレクトリ `/tmp/.dotnet/shm` を必要とします。Claude Code と Codex の両方で次のように緩めます。
@@ -156,7 +158,7 @@ The cross-review tests cover an explicit plugin opt-out, missing-plugin configur
 
 ドキュメント内の実行例は、ユーザーまたは実行環境の指定がなければ Bash と PowerShell 7 の両方を用意します。Azure コマンド例は Azure CLI を使います。独立したスクリプトでは、実際の要件と既存プロジェクトの規約に合わせて shell と対象 OS を選び、本質的に OS 固有の処理に別実装を追加しません。複数の実装が同じ操作を行う場合、入力、出力、終了状態、エラー処理を揃えて同等性を検証します。選択した OS に合わせて引用符、パス、環境変数、ネイティブコマンドの失敗も確認します。実際に検証した OS とチェック、および未検証の環境を報告します。
 
-エージェントは各ツールの個人用エージェントディレクトリへ配布します。Copilot CLI は `~/.copilot/agents/` を使います。APM が生成したエージェントは `~/.copilot/agents` と Visual Studio 互換用の `~/.github/agents` の両方に実ファイルとして配置し、シンボリックリンクは使いません。
+エージェントは各ツールの個人用エージェントディレクトリへ配布します。Copilot CLI は `~/.copilot/agents/` を使い、chezmoi が実ファイルとして配置します。シンボリックリンクは使いません。
 
 この配置は Codex（Subagents: `<CODEX_SUBAGENT_DOC_URL>`）、Claude Code（Sub-agents: `<CLAUDE_SUBAGENT_DOC_URL>`）、GitHub Copilot CLI（CLI configuration directory reference: `<COPILOT_CONFIG_DOC_URL>`）の製品別エージェント形式と配置先に従います（2026-11-01 確認）。
 
@@ -167,4 +169,5 @@ The cross-review tests cover an explicit plugin opt-out, missing-plugin configur
 | 2026-11-01 | Codex と Claude の設定所有権を記録し、エージェント指示では Bash と PowerShell 7 の両方を要求 | 共通の chezmoi 指示から Codex、Claude Code、Copilot CLI 向けの個人エージェントを生成し、Copilot の APM 管理リンク外に配置 | 各ツールのネイティブ形式と既存 APM 所有権を守りつつ、依頼されたツール間でクロスプラットフォームのスクリプト規則を共有する | 会話で実装計画と文書差分を承認 |
 | 2026-11-03 | APM の skills と agents を `~/.config/apm/` からのリンクで共有 | APM の出力を候補フォルダーで検証してから `~/.agents/skills`、`~/.claude/`、Copilot のユーザーフォルダーへ実コピーし、`~/.github/agents` も実フォルダー化 | 各アプリのユーザープロファイルへ安全に配置し、chezmoi の更新時にマーケットプレースを更新する | 会話で計画・構成を承認 |
 | 2026-11-24 | APM 0.38.0 がネイティブプラグインを `.agents/plugins` と相対パスのマーケットプレース登録で出力し、反映が中止された | プラグインを `~/.agents/plugins` へコピーし、`extraKnownMarketplaces` と `enabledPlugins` を絶対パスで Claude と Copilot のユーザー設定へ台帳付きマージ（Issue 140） | プロファイル全体で利用でき、chezmoi の管理キーと競合せず、未知の出力は引き続き安全側で中止する | 会話で設計を承認 |
+| 2026-12-05 | APM で候補フォルダーへ取得し Python で反映していたが、1件の失敗で全体が中止され、多くのマーケットプレースが届いていなかった | APM を廃止し、`home/.chezmoidata/agent-plugins.yaml` の宣言を Claude Code は `settings.json` へ、Copilot CLI と Codex は各ツールの `plugin` CLI で登録（Issue 146） | 各ツールのネイティブなマーケットプレース機能に取得・更新を任せ、失敗をツール・プラグイン単位に閉じ込める | 会話で方針を承認 |
 | 2026-11-16 | Codex and Claude Code could not safely pass review context across harnesses | Add a review-only Codex MCP server, default the official Codex plugin setting to enabled, and derive sandbox exceptions from its verified user-scope installation | Pass only explicit diff and context, constrain tool access, prevent nested reviews, and replace stale plugin-version sandbox exceptions | Implementation plan approved in chat |
