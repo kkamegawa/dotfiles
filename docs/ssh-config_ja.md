@@ -106,7 +106,7 @@ elseif (Test-Path -LiteralPath $config -PathType Leaf) {
 
 ### 3. ローカルの設定を移動する
 
-テキストエディターで、マシン固有の設定をすべて `~/.ssh/config` から `~/.ssh/config.d/internal.conf` に移動します。対象は `Host` ブロック、`Match` ブロック、グローバルオプション、`Include` 行です。残した内容は適用で破棄されます。グローバルオプションと `Include` 行は `Host *` 行の下に置いてください。ファイルは BOM なしの UTF-8 で保存してください。
+テキストエディターで、マシン固有の設定をすべて `~/.ssh/config` から `~/.ssh/config.d/internal.conf` に移動します。対象は `Host` ブロック、`Match` ブロック、グローバルオプション、`Include` 行です。残した内容は適用で破棄されます。元の順序を保ってください。`Host` または `Match` ブロック内の `Include` 行は、移動すると適用される接続が変わるため、そのブロック内に残します。`Host *` 行の下に置くのは、グローバルオプションとグローバルな `Include` 行（最初の `Host` または `Match` 行より前にあるもの）だけです。ファイルは BOM なしの UTF-8 で保存してください。
 
 ### 4. 差分を確認して適用する
 

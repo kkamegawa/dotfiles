@@ -106,7 +106,7 @@ elseif (Test-Path -LiteralPath $config -PathType Leaf) {
 
 ### 3. Move the local settings
 
-In a text editor, move every machine-local setting from `~/.ssh/config` to `~/.ssh/config.d/internal.conf`: `Host` and `Match` blocks, global options, and `Include` lines. The apply discards anything left behind. Put global options and `Include` lines under a `Host *` line. Save the file as UTF-8 without BOM.
+In a text editor, move every machine-local setting from `~/.ssh/config` to `~/.ssh/config.d/internal.conf`: `Host` and `Match` blocks, global options, and `Include` lines. The apply discards anything left behind. Keep the original order. An `Include` line inside a `Host` or `Match` block stays in that block, because moving it changes which connections it applies to. Only global options and global `Include` lines (those before the first `Host` or `Match` line) go under a `Host *` line. Save the file as UTF-8 without BOM.
 
 ### 4. Review and apply
 
