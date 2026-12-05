@@ -104,7 +104,7 @@ PostCompact と UserPromptSubmit は .NET 10 のファイルベースプログ�
 
 ### AI エージェントのプラグイン（ネイティブマーケットプレース）
 
-- 利用するマーケットプレースと有効にするプラグインは `home/.chezmoidata/agent-plugins.yaml` に一元宣言する。対象は tfsugjp/skills、microsoft/azure-skills、microsoft/win-dev-skills、dotnet/skills、microsoft/azure-sql-database-container、Azure/azure-functions-skills の6つ。microsoft/skills は microsoft/azure-skills とプラグインが重複するため登録しない
+- 利用するマーケットプレースと有効にするプラグインは `home/.chezmoidata/agent-plugins.yaml` に一元宣言する。対象は tfsugjp/skills、microsoft/azure-skills、microsoft/win-dev-skills、dotnet/skills、microsoft/azure-sql-database-container、Azure/azure-functions-skills、nanaism/yomiyasu の7つ。microsoft/skills は microsoft/azure-skills とプラグインが重複するため登録しない
 - 各エントリはマーケットプレース名（各リポジトリの `marketplace.json` の `name`）、GitHub リポジトリ、有効にするプラグイン、対象ツール（`claude` / `copilot` / `codex`、省略時はすべて）、Codex 用の sparse checkout パス（`codexSparse`、任意）を持つ。Codex はマーケットプレースの clone を 30 秒で打ち切るため、dotnet/skills のような大きなリポジトリはマーケットプレース定義と使うプラグインのフォルダーだけを sparse checkout する。3つのツールはいずれも `.claude-plugin/marketplace.json` 形式のマーケットプレースを読める
 - Claude Code: `modify_settings.json` が宣言を `extraKnownMarketplaces`（GitHub ソース）へ展開し、宣言したプラグインの `enabledPlugins` を未設定の場合だけ `true` にする（旧 APM の `apm-p-*` で `false` にしていた同名プラグインは `false` にする）。明示的な `true` / `false` は保持する。取得と更新は Claude Code 自身が行う。`claude plugin marketplace add` は設定の宣言と衝突するため使わない
 - GitHub Copilot CLI と Codex: `run_after_60-sync-agent-plugins.{sh,ps1}` が `chezmoi apply` / `chezmoi update` のたびに各ツールの `plugin` CLI で登録・更新・インストールする
