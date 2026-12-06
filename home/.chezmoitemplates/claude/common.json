@@ -311,9 +311,8 @@
       ]
     },
     "excludedCommands": [
-      "docker",
-      "container",
-      "gh",
+      "docker *",
+      "container *",
       "gh *",
       "git push *",
       "git fetch *",
@@ -322,7 +321,7 @@
       "git ls-remote *",
       "dotnet *",
       "cmd.exe",
-      "wslc"
+      "wslc *"
     ]
   },
   "enableWorkflows": true,
