@@ -97,7 +97,13 @@
     "ask": [
       "Bash(dotnet ef database update:*)",
       "Bash(npm publish:*)",
-      "Bash(dotnet nuget push:*)"
+      "Bash(dotnet nuget push:*)",
+      "Bash(curl:*)",
+      "Bash(wget:*)",
+      "PowerShell(curl *)",
+      "PowerShell(wget *)",
+      "PowerShell(Invoke-WebRequest *)",
+      "PowerShell(Invoke-RestMethod *)"
     ],
     "deny": [
       "Read(./.env)",
@@ -255,7 +261,7 @@
   },
   "sandbox": {
     "enabled": true,
-    "allowUnsandboxedCommands": false,
+    "allowUnsandboxedCommands": true,
     "enableWeakerNetworkIsolation": true,
     "failIfUnavailable": false,
     "network": {
@@ -280,7 +286,14 @@
         "dotnetcli.azureedge.net",
         "dotnetcli.blob.core.windows.net",
         "aka.ms",
-        "dotnet.microsoft.com"
+        "dotnet.microsoft.com",
+        "builds.dotnet.microsoft.com",
+        "ci.dot.net",
+        "release-assets.githubusercontent.com",
+        "github-releases.githubusercontent.com",
+        "download.visualstudio.microsoft.com",
+        "learn.microsoft.com",
+        "packages.microsoft.com"
       ]
     },
     "filesystem": {
@@ -323,7 +336,8 @@
       "git ls-remote *",
       "dotnet *",
       "cmd.exe",
-      "wslc *"
+      "wslc *",
+      "az *"
     ]
   },
   "enableWorkflows": true,
