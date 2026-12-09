@@ -13,7 +13,9 @@
   "model": "opusplan",
   "advisorModel": "opus",
   "effortLevel": "medium",
+  "feedbackDrafts": "off",
   "env": {
+    "CLAUDE_CODE_SEND_FEEDBACK": "0",
     "DOTFILES_CODEX_FROM_CLAUDE": "1",
     "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "60",
     "CLAUDE_CODE_THRIFTY_SONIC": "0"{{ if eq .chezmoi.os "darwin" }},
