@@ -86,6 +86,8 @@
       "Bash(npx prettier:*)",
       "Bash(npx eslint:*)",
       "Bash(codex --version)",
+      "Bash(uvx pytest:*)",
+      "Bash(python3 -m unittest:*)",
       "mcp__microsoft-learn__microsoft_docs_search",
       "Bash(pwsh -v)",
       "Bash(pwsh -File:*)",
@@ -278,7 +280,14 @@
         "dotnetcli.azureedge.net",
         "dotnetcli.blob.core.windows.net",
         "aka.ms",
-        "dotnet.microsoft.com"
+        "dotnet.microsoft.com",
+        "builds.dotnet.microsoft.com",
+        "ci.dot.net",
+        "release-assets.githubusercontent.com",
+        "github-releases.githubusercontent.com",
+        "download.visualstudio.microsoft.com",
+        "learn.microsoft.com",
+        "packages.microsoft.com"
       ]
     },
     "filesystem": {
@@ -312,7 +321,9 @@
     },
     "excludedCommands": [
       "docker",
+      "docker *",
       "container",
+      "container *",
       "gh",
       "gh *",
       "git push *",
@@ -322,7 +333,9 @@
       "git ls-remote *",
       "dotnet *",
       "cmd.exe",
-      "wslc"
+      "wslc",
+      "wslc *",
+      "az *"
     ]
   },
   "enableWorkflows": true,
