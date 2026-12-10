@@ -88,6 +88,8 @@
       "Bash(npx prettier:*)",
       "Bash(npx eslint:*)",
       "Bash(codex --version)",
+      "Bash(uvx pytest:*)",
+      "Bash(python3 -m unittest:*)",
       "mcp__microsoft-learn__microsoft_docs_search",
       "Bash(pwsh -v)",
       "Bash(pwsh -File:*)",
