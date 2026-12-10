@@ -216,9 +216,31 @@ function Sync-CodexPlugin {
       continue
     }
     Write-Output "==> Upgrading Codex marketplace: $name"
-    $result = Invoke-AgentCli -Command $codex -Arguments @('plugin', 'marketplace', 'upgrade', $name)
+    # Activating an upgrade renames the marketplace directory. On Windows this fails with
+    # "os error 5" (access denied) while another process holds a handle inside it, for
+    # example a running Codex app, Codex CLI or the Visual Studio extension. Retry a few
+    # times, then report a warning that names the likely cause. The installed plugins keep
+    # working from the plugin cache, so the sync continues.
+    $upgradeAttempts = 3
+    for ($attempt = 1; $attempt -le $upgradeAttempts; $attempt++) {
+      $result = Invoke-AgentCli -Command $codex -Arguments @('plugin', 'marketplace', 'upgrade', $name) -Capture
+      $result.Output | Out-Host
+      if ($result.ExitCode -eq 0) { break }
+      $accessDenied = ($result.Output -join "`n") -match 'os error 5'
+      if (-not $accessDenied) { break }
+      if ($attempt -lt $upgradeAttempts) {
+        Write-Output "==> Upgrade blocked by a locked directory; retrying ($attempt/$upgradeAttempts)"
+        Start-Sleep -Seconds (2 * $attempt)
+      }
+    }
     if ($result.ExitCode -ne 0) {
-      Add-SyncFailure "Failed to upgrade Codex marketplace $name."
+      if (($result.Output -join "`n") -match 'os error 5') {
+        $holders = @(Get-Process -Name 'codex*' -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName } | Sort-Object -Unique)
+        $hint = if ($holders.Count -gt 0) { " Running Codex processes: $($holders -join ', ')." } else { '' }
+        Add-SyncFailure "Codex marketplace $name could not be upgraded because its directory is locked by another process.$hint Close Codex (app, CLI, IDE extensions) and run chezmoi apply again."
+      } else {
+        Add-SyncFailure "Failed to upgrade Codex marketplace $name."
+      }
     }
 
     foreach ($plugin in @($marketplace.Plugins)) {

@@ -21,7 +21,7 @@ local 層にリポジトリは書き込みません。キーがリポジトリ�
 
 Darwin overlay は shell_environment_policy.set に、絶対パスの管理対象 PATH と DOTNET_ROOT・アーキテクチャ別ルートを追加します。allow_login_shell=false、既存の DOTNET_CLI_HOME・NuGet キャッシュ、モデル・認証、機密変数の除外は維持します。値は chezmoi で展開し、set 表の $PATH のような文字列をシェル展開の仕組みとしては使いません。
 
-macOS のリポジトリ所有 C# フックは .NET 10 ラッパーの絶対パスを呼びます。専用 global.json・cwd によってプロジェクトの SDK 固定の影響を避け、フックの入出力を保持します。SDK 導入はユーザーが sandbox 外で実行する移行・chezmoi の担当とし、配布元の許可リストや sandbox 除外は追加しません。[macOS .NET 管理](macos-dotnet-management_ja.md) を参照してください。
+macOS のリポジトリ所有 C# フックは .NET 10 ラッパーの絶対パスを呼びます。専用 global.json・cwd によってプロジェクトの SDK 固定の影響を避け、フックの入出力を保持します。SDK 導入はユーザーが sandbox 外で実行する移行・chezmoi の担当です。エージェントが SDK や公式ドキュメントを参照できるよう、.NET SDK・GitHub リリースアセット・Microsoft の配布元とドキュメントのホストを `sandbox.network.allowedDomains` に追加しています（後述の「ダウンロードと sandbox のフォールバック」を参照）。[macOS .NET 管理](macos-dotnet-management_ja.md) を参照してください。
 
 ## 方式
 
@@ -85,7 +85,7 @@ The repository manages the `mcp_servers.claude_review` command, arguments, envir
 
 `autoMode` は auto モードの分類器が読む自然言語のルールです（`environment`、`allow`）。各配列は先頭に `"$defaults"` を置いて組み込みルールを残し、リポジトリ側のエントリを後ろに追加します。配列は和集合ではなく置換で、`~/.claude/settings.json` の `autoMode` はリポジトリが所有します。プロジェクトの `.claude/settings*.json` の `autoMode` は Claude Code が読み込みません。`environment` には信頼する GitHub owner（`kkamegawa`、`tfsugjp`）、信頼するパッケージレジストリ、ローカル開発サーバーを書きます。`allow` にはプロジェクトのビルド・テスト・整形・復元・実行、作業フォルダー外の読み取り（秘密情報を除く）、現在のリポジトリの feature branch への通常の push を書きます。`permissions.allow` の許可ルールは自然言語ではなく権限ルール構文で書き、この 2 つを混同しません。
 
-OS の差分は overlay にあります。Windows overlay は `permissions.allow` に PowerShell ツール向けの `PowerShell(...)` ルールを置きます。許可するのは、読み取り専用のコマンドと、ローカルの通常の git 操作（`add`、`commit`、`push`、`fetch`、`pull`、読み取りのみの `branch` と `stash`）、ビルドとテストだけです。`gh` の変更系、`git switch`、フラグで挙動が変わる `branch` や `stash` は、PowerShell の権限マッチが大文字小文字を区別せず（`-d` と `-D`、`-c` と `-C` を区別できない）、フラグの位置も固定できないため、許可せず auto モードの分類器に任せます。`permissions.deny` は `curl` / `wget` / `Invoke-WebRequest`、強制 push（フラグをリモートや refspec の前後どちらに書いても、`+refspec` も）、`reset --hard`、`clean -f`、`rebase`、`filter-branch`、再帰削除（`Remove-Item` の `-r*` を位置を問わず）、環境変数の読み取り（`Env:`）、資格情報ファイルの読み取りを拒否します。`autoMode.classifyAllShell` は有効にしません。有効にすると auto モード中の Bash / PowerShell の許可ルールがすべて止まり、許可リストの効果がなくなるためです。ネイティブ Windows では Claude Code の sandbox が使えない（`/sandbox` は macOS、Linux、WSL2 のみ対応）ため、`sandbox.*` は Windows では効かず、許可リストと `autoMode` が承認頻度を決めます。`Bash(...)` ルールは PowerShell ツールには適用されません。Unix overlay は POSIX の同等コマンドを使います。フックのパスは `.chezmoi.homeDir` から組み立て、バックスラッシュをスラッシュに置換します。
+OS の差分は overlay にあります。Windows overlay は `permissions.allow` に PowerShell ツール向けの `PowerShell(...)` ルールを置きます。許可するのは、読み取り専用のコマンドと、ローカルの通常の git 操作（`add`、`commit`、`push`、`fetch`、`pull`、読み取りのみの `branch` と `stash`）、ビルドとテストだけです。`gh` の変更系、`git switch`、フラグで挙動が変わる `branch` や `stash` は、PowerShell の権限マッチが大文字小文字を区別せず（`-d` と `-D`、`-c` と `-C` を区別できない）、フラグの位置も固定できないため、許可せず auto モードの分類器に任せます。`permissions.deny` は強制 push（フラグをリモートや refspec の前後どちらに書いても、`+refspec` も）、`reset --hard`、`clean -f`、`rebase`、`filter-branch`、再帰削除（`Remove-Item` の `-r*` を位置を問わず）、環境変数の読み取り（`Env:`）、資格情報ファイルの読み取りを拒否します。`autoMode.classifyAllShell` は有効にしません。有効にすると auto モード中の Bash / PowerShell の許可ルールがすべて止まり、許可リストの効果がなくなるためです。ネイティブ Windows では Claude Code の sandbox が使えない（`/sandbox` は macOS、Linux、WSL2 のみ対応）ため、Windows では `sandbox.allowUnsandboxedCommands: true` により通常の許可フローで実行され、許可リストと `autoMode` が承認頻度を決めます。`Bash(...)` ルールは PowerShell ツールには適用されません。Unix overlay は POSIX の同等コマンドを使います。フックのパスは `.chezmoi.homeDir` から組み立て、バックスラッシュをスラッシュに置換します。
 
 Windows overlay は、ユーザープロファイル内の NuGet global packages（`~/.nuget/packages`）、.NET global tools（`~/.dotnet/tools`）、NuGet HTTP cache（`~/AppData/Local/NuGet/v3-cache`）を `permissions.additionalDirectories` に追加します。既存の Visual Studio / Codex for Visual Studio のログと `VSExtensions` に加え、Visual Studio インスタンスごとの `Settings` と `Extensions` を chezmoi の `glob` で apply 時に展開します。Visual Studio の新しいインスタンスをインストールした後は、もう一度 apply してください。`additionalDirectories` は書き込みも許可するため、これらの開発データへの書き込み権限が加わります。Microsoftの資料: [NuGet global packages と HTTP cache](https://learn.microsoft.com/nuget/consume-packages/managing-the-global-packages-and-cache-folders)、[.NET global tools の保存場所](https://learn.microsoft.com/dotnet/core/tools/dotnet-tool-install#installation-locations)、[Visual Studio ユーザー設定](https://learn.microsoft.com/visualstudio/ide/personalizing-the-visual-studio-ide?view=visualstudio)、[ユーザー単位の Visual Studio 拡張機能](https://learn.microsoft.com/visualstudio/ide/finding-and-using-visual-studio-extensions?view=visualstudio#manage-extensions)。確認日: 2026-11-02。
 
@@ -105,6 +105,17 @@ MCP サーバー名はツール名に含まれる（`permissions.allow` の `mcp
 | Codex | `home/dot_codex/rules/dotfiles.rules`（`decision = "allow"` の `prefix_rule`。`config.toml` に同等の項目はありません） | `permissions.dotnet-dev.filesystem`（darwin / linux フラグメント） |
 
 除外されたコマンドは sandbox の制限なしで動きます。`git commit` や `git status` などローカルだけの操作は対象外です。force push は Codex では確認を求め、Claude Code では拒否されます。
+
+### ダウンロードと sandbox のフォールバック
+
+Claude Code の common フラグメントは次のように設定します。
+
+- `sandbox.allowUnsandboxedCommands: true`: sandbox が使えない環境（ネイティブ Windows）でも、コマンドを通常の許可フローで実行します。`false` では PowerShell ツールがすべて拒否されます。`failIfUnavailable: false` だけでは回避できません。`permissions.deny` に残した破壊的操作は引き続き拒否されます。
+- `sandbox.excludedCommands` の `az *`: macOS の sandbox 内では `az` が Keychain / MSAL のトークンキャッシュに届かないため、sandbox 外で実行します。
+- `sandbox.network.allowedDomains`: `builds.dotnet.microsoft.com`、`ci.dot.net`、`release-assets.githubusercontent.com`、`github-releases.githubusercontent.com`、`download.visualstudio.microsoft.com`、`learn.microsoft.com`、`packages.microsoft.com` を追加しています。
+- `permissions.ask`: `curl` / `wget`（Bash と PowerShell）、`Invoke-WebRequest`、`Invoke-RestMethod` は毎回確認します。deny では確認ダイアログが出ずに拒否されるため、ask にしています。
+
+`permissions.deny` は和集合パスのため、以前の deny に入っていたこの 6 ルールは `modify_settings.json` が適用時に完全一致で取り除きます（残っていると deny が ask より優先されます）。`gh api repos/*` は `-X POST` / `-X DELETE` にも一致するため、`permissions.allow` には入れません。
 
 ## Reciprocal review
 
@@ -171,3 +182,4 @@ The cross-review tests cover an explicit plugin opt-out, missing-plugin configur
 | 2026-11-24 | APM 0.38.0 がネイティブプラグインを `.agents/plugins` と相対パスのマーケットプレース登録で出力し、反映が中止された | プラグインを `~/.agents/plugins` へコピーし、`extraKnownMarketplaces` と `enabledPlugins` を絶対パスで Claude と Copilot のユーザー設定へ台帳付きマージ（Issue 140） | プロファイル全体で利用でき、chezmoi の管理キーと競合せず、未知の出力は引き続き安全側で中止する | 会話で設計を承認 |
 | 2026-12-05 | APM で候補フォルダーへ取得し Python で反映していたが、1件の失敗で全体が中止され、多くのマーケットプレースが届いていなかった | APM を廃止し、`home/.chezmoidata/agent-plugins.yaml` の宣言を Claude Code は `settings.json` へ、Copilot CLI と Codex は各ツールの `plugin` CLI で登録（Issue 146） | 各ツールのネイティブなマーケットプレース機能に取得・更新を任せ、失敗をツール・プラグイン単位に閉じ込める | 会話で方針を承認 |
 | 2026-11-16 | Codex and Claude Code could not safely pass review context across harnesses | Add a review-only Codex MCP server, default the official Codex plugin setting to enabled, and derive sandbox exceptions from its verified user-scope installation | Pass only explicit diff and context, constrain tool access, prevent nested reviews, and replace stale plugin-version sandbox exceptions | Implementation plan approved in chat |
+| 2026-12-09 | `allowUnsandboxedCommands: false`, curl / wget / `Invoke-WebRequest` / `Invoke-RestMethod` denied, distribution hosts not allowed | Fall back to the normal permission flow when no sandbox is available, move the six download rules to ask and strip them from existing deny, run `az *` outside the sandbox, and allow the .NET and Microsoft distribution and docs hosts (Issue 151) | On native Windows the PowerShell tool was rejected entirely, and downloads were refused without a prompt | Plan approved in chat |

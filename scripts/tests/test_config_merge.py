@@ -520,6 +520,40 @@ class ClaudeMergeTest(MergeTestCase):
         self.assertEqual(self.apply(target).returncode, 0)
         self.assertEqual(target.read_bytes(), first)
 
+    DOWNLOAD_RULES = (
+        "Bash(curl:*)",
+        "Bash(wget:*)",
+        "PowerShell(curl *)",
+        "PowerShell(wget *)",
+        "PowerShell(Invoke-WebRequest *)",
+        "PowerShell(Invoke-RestMethod *)",
+    )
+
+    def test_stale_download_denies_move_to_ask(self):
+        # Earlier renders denied downloads; deny is union-merged, so apply must drop them or they keep overriding ask.
+        kept = ["Bash(make clean:*)", "PowerShell(curl-config *)"]
+        target = self.write(
+            self.REL, json.dumps({"permissions": {"deny": [*self.DOWNLOAD_RULES, *kept]}})
+        )
+        self.assertEqual(self.apply(target).returncode, 0)
+        permissions = self.load()["permissions"]
+        for rule in self.DOWNLOAD_RULES:
+            self.assertNotIn(rule, permissions["deny"])
+            self.assertIn(rule, permissions["ask"])
+        for rule in kept:
+            self.assertIn(rule, permissions["deny"])
+        first = target.read_bytes()
+        self.assertEqual(self.apply(target).returncode, 0)
+        self.assertEqual(target.read_bytes(), first)
+
+    def test_sandbox_fallback_and_download_domains(self):
+        self.apply(self.dest / self.REL)
+        sandbox = self.load()["sandbox"]
+        self.assertIs(sandbox["allowUnsandboxedCommands"], True)
+        self.assertIn("az *", sandbox["excludedCommands"])
+        for domain in ("builds.dotnet.microsoft.com", "ci.dot.net", "packages.microsoft.com"):
+            self.assertIn(domain, sandbox["network"]["allowedDomains"])
+
     def test_invalid_input_fails_and_keeps_file(self):
         target = self.write(self.REL, "{not json")
         result = self.apply(target)
@@ -529,13 +563,15 @@ class ClaudeMergeTest(MergeTestCase):
     def test_os_overlay(self):
         self.apply(self.dest / self.REL)
         permissions = self.load()["permissions"]
+        # Downloads prompt on every OS instead of being denied outright.
+        for rule in self.DOWNLOAD_RULES:
+            self.assertIn(rule, permissions["ask"])
+            self.assertNotIn(rule, permissions["deny"])
         if IS_WINDOWS:
             # The PowerShell tool needs PowerShell(...) rules; Bash(...) rules do not apply to it.
             self.assertIn("PowerShell(Get-Command *)", permissions["allow"])
             self.assertIn("PowerShell(git status *)", permissions["allow"])
             self.assertNotIn("Bash(Get-Command:*)", permissions["allow"])
-            self.assertIn("Bash(curl:*)", permissions["deny"])
-            self.assertIn("PowerShell(curl *)", permissions["deny"])
             # Force options are denied before and after the remote and refspec, and as a + refspec.
             for rule in (
                 "PowerShell(git push --force*)",
@@ -562,9 +598,7 @@ class ClaudeMergeTest(MergeTestCase):
             self.assertNotIn("Bash(ls:*)", permissions["allow"])
         else:
             self.assertIn("Bash(ls:*)", permissions["allow"])
-            self.assertNotIn("Bash(curl:*)", permissions["deny"])
             self.assertNotIn("PowerShell(Get-Command *)", permissions["allow"])
-            self.assertNotIn("PowerShell(curl *)", permissions["deny"])
             # The sandbox covers these platforms, so the outside-working-directory read block stays on.
             self.assertIs(permissions["blockReadsOutsideWorkingDirectories"], True)
             self.assertNotIn("Read(~/.azure/**)", permissions["deny"])

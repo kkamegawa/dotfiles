@@ -13,7 +13,9 @@
   "model": "opusplan",
   "advisorModel": "opus",
   "effortLevel": "medium",
+  "feedbackDrafts": "off",
   "env": {
+    "CLAUDE_CODE_SEND_FEEDBACK": "0",
     "DOTFILES_CODEX_FROM_CLAUDE": "1",
     "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "60",
     "CLAUDE_CODE_THRIFTY_SONIC": "0"{{ if eq .chezmoi.os "darwin" }},
@@ -97,7 +99,13 @@
     "ask": [
       "Bash(dotnet ef database update:*)",
       "Bash(npm publish:*)",
-      "Bash(dotnet nuget push:*)"
+      "Bash(dotnet nuget push:*)",
+      "Bash(curl:*)",
+      "Bash(wget:*)",
+      "PowerShell(curl *)",
+      "PowerShell(wget *)",
+      "PowerShell(Invoke-WebRequest *)",
+      "PowerShell(Invoke-RestMethod *)"
     ],
     "deny": [
       "Read(./.env)",
@@ -255,7 +263,7 @@
   },
   "sandbox": {
     "enabled": true,
-    "allowUnsandboxedCommands": false,
+    "allowUnsandboxedCommands": true,
     "enableWeakerNetworkIsolation": true,
     "failIfUnavailable": false,
     "network": {
@@ -320,11 +328,8 @@
       ]
     },
     "excludedCommands": [
-      "docker",
       "docker *",
-      "container",
       "container *",
-      "gh",
       "gh *",
       "git push *",
       "git fetch *",
@@ -333,7 +338,6 @@
       "git ls-remote *",
       "dotnet *",
       "cmd.exe",
-      "wslc",
       "wslc *",
       "az *"
     ]
