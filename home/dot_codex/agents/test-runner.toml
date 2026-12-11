@@ -1,4 +1,4 @@
-name = test-runner
+name = "test-runner"
 description = "Runs tests, builds and linters and reports only what failed. Use it every time tests or a build need to run."
 model = "gpt-6-luna"
 model_reasoning_effort = "low"
