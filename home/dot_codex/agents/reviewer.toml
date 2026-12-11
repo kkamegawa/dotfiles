@@ -1,4 +1,4 @@
-name = reviewer
+name = "reviewer"
 description = "Reviews a finished change for bugs and missed cases. Use it after code is written, before calling the task done."
 model = "gpt-6-luna"
 model_reasoning_effort = "high"
