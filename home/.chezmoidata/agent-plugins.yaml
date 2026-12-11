@@ -12,6 +12,16 @@ agentPlugins:
         - github-plan-wiki
         - dependabot-safe-merge
         - azure-devops-toolkit
+        - azure-managed-identity-review
+        - dotnet-azure-lessons
+        - dotnet-mutation-testing
+        - native-container-cli
+        - nuget-validate
+        - relaypublisher-manifest
+        - repository-init
+        - visual-studio-extension
+        - windows-shell-safety
+        - wpf-xaml
     - name: azure-skills
       repo: microsoft/azure-skills
       plugins:
