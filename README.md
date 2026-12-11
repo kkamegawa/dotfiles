@@ -36,7 +36,7 @@ Windows / Linux（サーバー）/ macOS / WSL / Dev Container を一つのリ�
 | `dot_config/Code/User/` | `~/.config/Code/User/` | VS Code ユーザー設定 |
 | `dot_codex/modify_private_config.toml` | `~/.codex/config.toml` | OpenAI Codex CLI 設定（管理キーのみマージ） |
 | `dot_claude/modify_settings.json` | `~/.claude/settings.json` | Claude Code の設定（管理キーのみマージ） |
-| `.chezmoidata/agent-plugins.yaml` | （テンプレートデータ） | 利用する7つのプラグインマーケットプレースと有効にするプラグインの宣言 |
+| `.chezmoidata/agent-plugins.yaml` | （テンプレートデータ） | Plugin marketplace declarations, enabled plugins, and target tools |
 | `run_after_60-sync-agent-plugins.sh.tmpl` | `~/.copilot/`、`~/.codex/` | Copilot CLI と Codex にマーケットプレースを登録し、プラグインをインストール（Linux/macOS/WSL） |
 | `run_after_60-sync-agent-plugins.ps1.tmpl` | `~/.copilot/`、`~/.codex/` | Copilot CLI と Codex にマーケットプレースを登録し、プラグインをインストール（Windows） |
 | `run_once_after_65-remove-apm-profile.{sh,ps1}` | `~/.agents/`、`~/.config/apm-profile/` | 旧 APM が配置したファイルと台帳を1回だけ削除 |

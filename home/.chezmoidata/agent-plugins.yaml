@@ -41,3 +41,13 @@ agentPlugins:
       repo: nanaism/yomiyasu
       plugins:
         - yomiyasu
+    - name: github-copilot-evals
+      repo: github/evals
+      plugins:
+        - eval
+      tools: [copilot]
+    - name: pstack-ghcp
+      repo: TsuyoshiUshio/pstack-ghcp
+      plugins:
+        - pstack-ghcp
+      tools: [copilot]
