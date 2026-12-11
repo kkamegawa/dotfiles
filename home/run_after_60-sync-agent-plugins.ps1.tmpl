@@ -67,6 +67,337 @@ function Resolve-AgentCli {
   return $command.Name
 }
 
+function Resolve-CodexCli {
+  # The mise shim can start successfully but fail while resolving unrelated tools.
+  # Prefer a standalone Windows package executable when both are on PATH.
+  $commands = @(Get-Command -Name 'codex' -CommandType Application -All -ErrorAction SilentlyContinue)
+  $standalone = $commands | Where-Object { $_.Source -and $_.Source -notmatch '[\\/]mise[\\/]shims[\\/]' } | Select-Object -First 1
+  if ($standalone) {
+    return $standalone.Source
+  }
+  return Resolve-AgentCli -Name 'codex'
+}
+
+function Start-CodexAppServer {
+  param([Parameter(Mandatory = $true)] [string] $Command)
+
+  $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+  $startInfo.FileName = $Command
+  $startInfo.Arguments = 'app-server'
+  $startInfo.UseShellExecute = $false
+  $startInfo.CreateNoWindow = $true
+  $startInfo.RedirectStandardInput = $true
+  $startInfo.RedirectStandardOutput = $true
+  $startInfo.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+  $process = [System.Diagnostics.Process]::new()
+  $process.StartInfo = $startInfo
+  if (-not $process.Start()) {
+    throw 'Failed to start codex app-server.'
+  }
+  $script:CodexAppServerInput = [System.IO.StreamWriter]::new($process.StandardInput.BaseStream, [System.Text.UTF8Encoding]::new($false), 1024, $true)
+  try {
+    $script:CodexAppServerInput.WriteLine('{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"clientInfo":{"name":"chezmoi-agent-plugin-sync","version":"1.0.0"}}}')
+    $script:CodexAppServerInput.Flush()
+    $response = Read-CodexAppServerResponse -Process $process -Id 0
+    if ($response.PSObject.Properties['error']) {
+      throw "codex app-server initialize failed: $($response.error.message)"
+    }
+    $script:CodexAppServerInput.WriteLine('{"jsonrpc":"2.0","method":"initialized","params":{}}')
+    $script:CodexAppServerInput.Flush()
+    return $process
+  } catch {
+    if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit() }
+    $script:CodexAppServerInput.Dispose()
+    $process.Dispose()
+    throw
+  }
+}
+
+function Read-CodexAppServerResponse {
+  param(
+    [Parameter(Mandatory = $true)] [System.Diagnostics.Process] $Process,
+    [Parameter(Mandatory = $true)] [int] $Id
+  )
+
+  $deadline = [DateTime]::UtcNow.AddSeconds(60)
+  while ([DateTime]::UtcNow -lt $deadline) {
+    $read = $Process.StandardOutput.ReadLineAsync()
+    $remaining = [Math]::Max(1, [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+    if (-not $read.Wait($remaining)) {
+      throw "Timed out waiting for codex app-server response $Id."
+    }
+    if ($null -eq $read.Result) {
+      throw "codex app-server exited before response $Id."
+    }
+    try {
+      $message = $read.Result | ConvertFrom-Json
+    } catch {
+      continue
+    }
+    if ($message.PSObject.Properties['id'] -and [int]$message.id -eq $Id) {
+      return $message
+    }
+  }
+  throw "Timed out waiting for codex app-server response $Id."
+}
+
+function Invoke-CodexAppServerRequest {
+  param(
+    [Parameter(Mandatory = $true)] [System.Diagnostics.Process] $Process,
+    [Parameter(Mandatory = $true)] [int] $Id,
+    [Parameter(Mandatory = $true)] [string] $Method,
+    [Parameter(Mandatory = $true)] [hashtable] $Parameters
+  )
+
+  $request = @{ jsonrpc = '2.0'; id = $Id; method = $Method; params = $Parameters } | ConvertTo-Json -Depth 20 -Compress
+  $script:CodexAppServerInput.WriteLine($request)
+  $script:CodexAppServerInput.Flush()
+  $response = Read-CodexAppServerResponse -Process $Process -Id $Id
+  if ($response.PSObject.Properties['error']) {
+    throw "codex app-server $Method failed: $($response.error.message)"
+  }
+  return $response.result
+}
+
+function Get-CodexConfig {
+  param([Parameter(Mandatory = $true)] [System.Diagnostics.Process] $Process)
+  $script:CodexAppServerNextId++
+  return Invoke-CodexAppServerRequest -Process $Process -Id $script:CodexAppServerNextId -Method 'config/read' -Parameters @{ includeLayers = $true }
+}
+
+function Get-CodexMarketplaceEntry {
+  param(
+    [Parameter(Mandatory = $true)] [object] $Config,
+    [Parameter(Mandatory = $true)] [string] $Name
+  )
+  $marketplaces = $Config.config.PSObject.Properties['marketplaces']
+  if (-not $marketplaces -or -not $marketplaces.Value) { return $null }
+  $entry = $marketplaces.Value.PSObject.Properties[$Name]
+  if ($entry) { return $entry.Value }
+  return $null
+}
+
+function Get-CodexUserMarketplaceEntry {
+  param(
+    [Parameter(Mandatory = $true)] [object] $Config,
+    [Parameter(Mandatory = $true)] [string] $Name
+  )
+  if (-not $Config.layers) { return $null }
+  foreach ($layer in @($Config.layers)) {
+    $nameProperty = $layer.PSObject.Properties['name']
+    if (-not $nameProperty) { continue }
+    $layerName = $nameProperty.Value
+    if (-not $layerName) { continue }
+    $typeProperty = $layerName.PSObject.Properties['type']
+    if (-not $typeProperty -or $typeProperty.Value -ne 'user') { continue }
+    if ($layerName.PSObject.Properties['profile'] -and $layerName.profile) { continue }
+    $marketplaces = $layer.config.PSObject.Properties['marketplaces']
+    if ($marketplaces -and $marketplaces.Value) {
+      $entry = $marketplaces.Value.PSObject.Properties[$Name]
+      if ($entry) { return [pscustomobject]@{ Entry = $entry.Value; Version = $layer.version } }
+    }
+  }
+  return $null
+}
+
+function Set-CodexMarketplaceSource {
+  param(
+    [Parameter(Mandatory = $true)] [System.Diagnostics.Process] $Process,
+    [Parameter(Mandatory = $true)] [string] $Name,
+    [Parameter(Mandatory = $true)] [string] $SourcePath,
+    [Parameter(Mandatory = $true)] [string] $ExpectedVersion,
+    [Parameter(Mandatory = $true)] [object] $CurrentEntry
+  )
+
+  $marketplaceValue = @{}
+  foreach ($property in $CurrentEntry.PSObject.Properties) {
+    $marketplaceValue[$property.Name] = $property.Value
+  }
+  $marketplaceValue['source_type'] = 'local'
+  $marketplaceValue['source'] = $SourcePath
+  foreach ($obsoleteKey in @('ref', 'sparse_paths', 'last_revision', 'last_updated')) {
+    $marketplaceValue.Remove($obsoleteKey)
+  }
+  $parameters = @{
+    edits = @(@{
+      keyPath = "marketplaces.$Name"
+      value = $marketplaceValue
+      mergeStrategy = 'replace'
+    })
+    expectedVersion = $ExpectedVersion
+    reloadUserConfig = $false
+  }
+  $script:CodexAppServerNextId++
+  $null = Invoke-CodexAppServerRequest -Process $Process -Id $script:CodexAppServerNextId -Method 'config/batchWrite' -Parameters $parameters
+  $updated = Get-CodexConfig -Process $Process
+  $entry = Get-CodexMarketplaceEntry -Config $updated -Name $Name
+  if (-not $entry -or $entry.source_type -ne 'local' -or -not [string]::Equals($entry.source, $SourcePath, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Codex did not activate the local marketplace snapshot for $Name."
+  }
+}
+
+function Test-GitSourceMatchesRepository {
+  param(
+    [Parameter(Mandatory = $true)] [string] $Git,
+    [Parameter(Mandatory = $true)] [string] $Source,
+    [Parameter(Mandatory = $true)] [string] $Repository
+  )
+  $normalizedRepository = [regex]::Escape(($Repository -replace '\.git$', ''))
+  $sourcePattern = "^(https://github\.com/|ssh://git@github\.com/|git@github\.com:)$normalizedRepository(\.git)?$"
+  if ($Source -eq $Repository -or $Source -match $sourcePattern) { return $true }
+  if (-not (Test-Path -LiteralPath $Source -PathType Container)) { return $false }
+  $remote = Invoke-AgentCli -Command $Git -Arguments @('-C', $Source, 'config', '--get', 'remote.origin.url') -Capture
+  if ($remote.ExitCode -ne 0 -or @($remote.Output).Count -eq 0) { return $false }
+  return $remote.Output[0] -match $sourcePattern
+}
+
+function Test-CodexManagedMarketplacePath {
+  param(
+    [Parameter(Mandatory = $true)] [string] $Path,
+    [Parameter(Mandatory = $true)] [string] $SnapshotRoot,
+    [Parameter(Mandatory = $true)] [string] $Name
+  )
+  $marketplaceRoot = [System.IO.Path]::GetFullPath((Join-Path $SnapshotRoot $Name)).TrimEnd('\') + '\'
+  $fullPath = [System.IO.Path]::GetFullPath($Path)
+  return $fullPath.StartsWith($marketplaceRoot, [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Update-CodexPlugins {
+  param(
+    [Parameter(Mandatory = $true)] [string] $Codex,
+    [Parameter(Mandatory = $true)] [object] $Config,
+    [Parameter(Mandatory = $true)] [hashtable] $Marketplace,
+    [Parameter(Mandatory = $true)] [string] $Name,
+    [Parameter(Mandatory = $true)] [string] $Revision,
+    [Parameter(Mandatory = $true)] [string] $CacheRoot,
+    [Parameter(Mandatory = $true)] [string] $ReceiptRoot
+  )
+  foreach ($plugin in @($Marketplace.Plugins)) {
+    $reference = "$plugin@$Name"
+    $pluginSettings = $null
+    $plugins = $Config.config.PSObject.Properties['plugins']
+    if ($plugins -and $plugins.Value) {
+      $setting = $plugins.Value.PSObject.Properties[$reference]
+      if ($setting) { $pluginSettings = $setting.Value }
+    }
+    $enabled = if ($pluginSettings) { $pluginSettings.PSObject.Properties['enabled'] } else { $null }
+    if ($enabled -and $enabled.Value -eq $false) {
+      Write-Output "==> Codex plugin remains disabled: $reference"
+      continue
+    }
+
+    $cachePath = Join-Path (Join-Path $CacheRoot $Name) $plugin
+    $receiptPath = Join-Path (Join-Path $ReceiptRoot $Name) ($plugin + '.revision')
+    $installed = Test-Path -LiteralPath $cachePath -PathType Container
+    $receiptRevision = if (Test-Path -LiteralPath $receiptPath -PathType Leaf) { (Get-Content -LiteralPath $receiptPath -Raw).Trim() } else { '' }
+    if ($installed -and $receiptRevision -eq $Revision) {
+      Write-Output "==> Codex plugin is current: $reference"
+      continue
+    }
+
+    $action = if ($installed) { 'Refreshing' } else { 'Installing' }
+    Write-Output "==> $action Codex plugin: $reference"
+    $result = Invoke-AgentCli -Command $Codex -Arguments @('plugin', 'add', $reference) -Capture
+    $result.Output | Out-Host
+    if ($result.ExitCode -ne 0) {
+      Add-SyncFailure "Codex plugin $reference could not be refreshed. The existing cache is retained and the next chezmoi apply will retry."
+      continue
+    }
+    [void](New-Item -ItemType Directory -Path (Split-Path -Parent $receiptPath) -Force)
+    [System.IO.File]::WriteAllText($receiptPath, $Revision)
+  }
+}
+
+function Get-CodexMarketplaceSnapshot {
+  param(
+    [Parameter(Mandatory = $true)] [string] $Git,
+    [Parameter(Mandatory = $true)] [string] $Repository,
+    [Parameter(Mandatory = $true)] [string] $Name,
+    [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [string[]] $SparsePaths,
+    [Parameter(Mandatory = $true)] [string] $SnapshotRoot,
+    [Parameter(Mandatory = $true)] [string[]] $MarketplacePlugins
+  )
+
+  $repositoryUrl = "https://github.com/$Repository.git"
+  $marketplaceRoot = Join-Path $SnapshotRoot $Name
+  [void](New-Item -ItemType Directory -Path $marketplaceRoot -Force)
+  $stage = Join-Path $marketplaceRoot ('.staging-' + [Guid]::NewGuid().ToString('N'))
+  $revisionResult = Invoke-AgentCli -Command $Git -Arguments @('ls-remote', $repositoryUrl, 'HEAD') -Capture
+  if ($revisionResult.ExitCode -ne 0 -or @($revisionResult.Output).Count -eq 0 -or $revisionResult.Output[0] -notmatch '^([0-9a-f]{40})\s+HEAD$') {
+    throw "Failed to resolve the latest commit for Codex marketplace $Name."
+  }
+  $commit = $Matches[1].ToLowerInvariant()
+  $sparseIdentity = 'full'
+  if (@($SparsePaths).Count -gt 0) {
+    $sparseText = (@($SparsePaths | Sort-Object) -join "`n")
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+      $sparseHash = $sha256.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($sparseText))
+      $sparseIdentity = [System.BitConverter]::ToString($sparseHash).Replace('-', '').Substring(0, 12).ToLowerInvariant()
+    } finally {
+      $sha256.Dispose()
+    }
+  }
+  $revision = "$commit-$sparseIdentity"
+  $destination = Join-Path $marketplaceRoot $revision
+  if (-not (Test-Path -LiteralPath $destination -PathType Container)) {
+    try {
+      $cloneArguments = @('clone', '--filter=blob:none', '--no-checkout', $repositoryUrl, $stage)
+      $clone = Invoke-AgentCli -Command $Git -Arguments $cloneArguments -Capture
+      $clone.Output | Out-Host
+      if ($clone.ExitCode -ne 0) { throw "Git clone failed for Codex marketplace $Name." }
+      if (@($SparsePaths).Count -gt 0) {
+        $sparseArguments = @('-C', $stage, 'sparse-checkout', 'set') + @($SparsePaths)
+        $sparse = Invoke-AgentCli -Command $Git -Arguments $sparseArguments -Capture
+        $sparse.Output | Out-Host
+        if ($sparse.ExitCode -ne 0) { throw "Git sparse checkout failed for Codex marketplace $Name." }
+      }
+      $checkout = Invoke-AgentCli -Command $Git -Arguments @('-C', $stage, 'checkout', $commit) -Capture
+      $checkout.Output | Out-Host
+      if ($checkout.ExitCode -ne 0) { throw "Git checkout failed for Codex marketplace $Name." }
+      $checkedOut = Invoke-AgentCli -Command $Git -Arguments @('-C', $stage, 'rev-parse', 'HEAD') -Capture
+      if ($checkedOut.ExitCode -ne 0 -or $checkedOut.Output[0] -ne $commit) { throw "Codex marketplace $Name snapshot revision did not match." }
+
+      $manifestPath = Join-Path $stage '.agents/plugins/marketplace.json'
+      if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { $manifestPath = Join-Path $stage '.agents/plugins/api_marketplace.json' }
+      if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { $manifestPath = Join-Path $stage '.claude-plugin/marketplace.json' }
+      if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw "Codex marketplace $Name has no supported marketplace manifest." }
+      $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+      if ($manifest.name -ne $Name) { throw "Codex marketplace manifest name '$($manifest.name)' does not match $Name." }
+      $manifestPlugins = @($manifest.plugins | ForEach-Object { $_.name })
+      foreach ($plugin in $MarketplacePlugins) {
+        if ($manifestPlugins -cnotcontains $plugin) { throw "Codex marketplace $Name does not declare plugin $plugin." }
+      }
+      [System.IO.Directory]::Move($stage, $destination)
+    } catch {
+      if (Test-Path -LiteralPath $stage -PathType Container) {
+        $stageFullPath = [System.IO.Path]::GetFullPath($stage)
+        $marketplaceRootFullPath = [System.IO.Path]::GetFullPath($marketplaceRoot).TrimEnd('\') + '\'
+        if ($stageFullPath.StartsWith($marketplaceRootFullPath, [StringComparison]::OrdinalIgnoreCase)) {
+          Remove-Item -LiteralPath $stageFullPath -Recurse -Force -ErrorAction SilentlyContinue
+        }
+      }
+      throw
+    }
+  }
+
+  $manifestPath = Join-Path $destination '.agents/plugins/marketplace.json'
+  if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { $manifestPath = Join-Path $destination '.agents/plugins/api_marketplace.json' }
+  if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { $manifestPath = Join-Path $destination '.claude-plugin/marketplace.json' }
+  if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+    throw "Codex marketplace $Name snapshot is incomplete or has an unexpected manifest."
+  }
+  $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+  if ($manifest.name -ne $Name) {
+    throw "Codex marketplace $Name snapshot is incomplete or has an unexpected manifest."
+  }
+  $manifestPlugins = @($manifest.plugins | ForEach-Object { $_.name })
+  foreach ($plugin in $MarketplacePlugins) {
+    if ($manifestPlugins -cnotcontains $plugin) { throw "Codex marketplace $Name does not declare plugin $plugin." }
+  }
+  return [pscustomobject]@{ Revision = $revision; Path = $destination }
+}
+
 # Run a native command with stdin closed and return its exit code. With -Capture the
 # combined output is returned in the Output property instead of being written to the host.
 function Invoke-AgentCli {
@@ -177,82 +508,151 @@ function Sync-CopilotPlugin {
 }
 
 function Sync-CodexPlugin {
-  $codex = Resolve-AgentCli -Name 'codex'
+  $codex = Resolve-CodexCli
   if (-not $codex) {
     Write-Warning 'Skipping Codex plugins because codex was not found in PATH.'
+    return
+  }
+  $git = Resolve-AgentCli -Name 'git'
+  if (-not $git) {
+    Add-SyncFailure 'Skipping Codex plugins because git was not found in PATH.'
     return
   }
 
   Write-Output '==> Syncing Codex plugin marketplaces'
   $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
   $cacheRoot = Join-Path (Join-Path $codexHome 'plugins') 'cache'
+  $localAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $HOME 'AppData/Local' }
+  $snapshotRoot = Join-Path (Join-Path $localAppData 'codex-dev') 'agent-marketplaces'
+  $receiptRoot = Join-Path $codexHome 'agent-marketplace-revisions'
+  $appServer = $null
 
-  foreach ($marketplace in $marketplaces) {
-    if (-not (Test-TargetsTool -Marketplace $marketplace -Tool 'codex')) { continue }
-    $name = $marketplace.Name
-    $repo = $marketplace.Repo
+  try {
+    $script:CodexAppServerNextId = 0
+    $appServer = Start-CodexAppServer -Command $codex
 
-    # Sparse checkout keeps large repositories within Codex's 30-second clone limit.
-    $addArguments = @('plugin', 'marketplace', 'add', $repo)
-    foreach ($sparsePath in @($marketplace.Sparse)) {
-      $addArguments += @('--sparse', $sparsePath)
-    }
-
-    # "marketplace add" also succeeds when the marketplace is already registered.
-    Write-Output "==> Adding Codex marketplace: $name ($repo)"
-    $result = Invoke-AgentCli -Command $codex -Arguments $addArguments -Capture
-    $result.Output | Out-Host
-    if ($result.ExitCode -ne 0 -and ($result.Output -join "`n") -match 'already added from a different source') {
-      # A snapshot left without its config entry is reported as a different source.
-      # The declaration is authoritative, so re-register it from the declared source.
-      Write-Output "==> Re-registering Codex marketplace from the declared source: $name"
-      $result = Invoke-AgentCli -Command $codex -Arguments @('plugin', 'marketplace', 'remove', $name)
-      if ($result.ExitCode -eq 0) {
-        $result = Invoke-AgentCli -Command $codex -Arguments $addArguments
+    foreach ($marketplace in $marketplaces) {
+      if (-not (Test-TargetsTool -Marketplace $marketplace -Tool 'codex')) { continue }
+      try {
+      $name = $marketplace.Name
+      $repo = $marketplace.Repo
+      $config = Get-CodexConfig -Process $appServer
+      $entry = Get-CodexMarketplaceEntry -Config $config -Name $name
+      if (-not $entry) {
+        $addArguments = @('plugin', 'marketplace', 'add', $repo)
+        foreach ($sparsePath in @($marketplace.Sparse)) { $addArguments += @('--sparse', $sparsePath) }
+        Write-Output "==> Adding Codex marketplace: $name ($repo)"
+        $added = Invoke-AgentCli -Command $codex -Arguments $addArguments -Capture
+        $added.Output | Out-Host
+        if ($added.ExitCode -ne 0) {
+          Add-SyncFailure "Failed to add Codex marketplace $name ($repo)."
+          continue
+        }
+        $config = Get-CodexConfig -Process $appServer
+        $entry = Get-CodexMarketplaceEntry -Config $config -Name $name
       }
-    }
-    if ($result.ExitCode -ne 0) {
-      Add-SyncFailure "Failed to add Codex marketplace $name ($repo); skipping its plugins."
-      continue
-    }
-    Write-Output "==> Upgrading Codex marketplace: $name"
-    # Activating an upgrade renames the marketplace directory. On Windows this fails with
-    # "os error 5" (access denied) while another process holds a handle inside it, for
-    # example a running Codex app, Codex CLI or the Visual Studio extension. Retry a few
-    # times, then report a warning that names the likely cause. The installed plugins keep
-    # working from the plugin cache, so the sync continues.
-    $upgradeAttempts = 3
-    for ($attempt = 1; $attempt -le $upgradeAttempts; $attempt++) {
-      $result = Invoke-AgentCli -Command $codex -Arguments @('plugin', 'marketplace', 'upgrade', $name) -Capture
-      $result.Output | Out-Host
-      if ($result.ExitCode -eq 0) { break }
-      $accessDenied = ($result.Output -join "`n") -match 'os error 5'
-      if (-not $accessDenied) { break }
-      if ($attempt -lt $upgradeAttempts) {
-        Write-Output "==> Upgrade blocked by a locked directory; retrying ($attempt/$upgradeAttempts)"
-        Start-Sleep -Seconds (2 * $attempt)
-      }
-    }
-    if ($result.ExitCode -ne 0) {
-      if (($result.Output -join "`n") -match 'os error 5') {
-        $holders = @(Get-Process -Name 'codex*' -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName } | Sort-Object -Unique)
-        $hint = if ($holders.Count -gt 0) { " Running Codex processes: $($holders -join ', ')." } else { '' }
-        Add-SyncFailure "Codex marketplace $name could not be upgraded because its directory is locked by another process.$hint Close Codex (app, CLI, IDE extensions) and run chezmoi apply again."
-      } else {
-        Add-SyncFailure "Failed to upgrade Codex marketplace $name."
-      }
-    }
 
-    foreach ($plugin in @($marketplace.Plugins)) {
-      if (Test-Path -LiteralPath (Join-Path (Join-Path $cacheRoot $name) $plugin) -PathType Container) {
-        Write-Output "==> Codex plugin already installed: $plugin@$name"
+      if (-not $entry) {
+        Add-SyncFailure "Codex marketplace $name is not available in the effective configuration."
         continue
       }
-      Write-Output "==> Installing Codex plugin: $plugin@$name"
-      $result = Invoke-AgentCli -Command $codex -Arguments @('plugin', 'add', "$plugin@$name")
-      if ($result.ExitCode -ne 0) {
-        Add-SyncFailure "Failed to install Codex plugin $plugin@$name."
+
+      $revision = $null
+      $currentSource = [string]$entry.source
+      $isManagedLocal = $entry.source_type -eq 'local' -and (Test-CodexManagedMarketplacePath -Path $currentSource -SnapshotRoot $snapshotRoot -Name $name) -and (Test-GitSourceMatchesRepository -Git $git -Source $currentSource -Repository $repo)
+      if ($entry.source_type -eq 'git') {
+        if (-not (Test-GitSourceMatchesRepository -Git $git -Source $currentSource -Repository $repo)) {
+          Add-SyncFailure "Codex marketplace $name is configured from a different Git source; leaving it unchanged."
+          continue
+        }
+        $userEntry = Get-CodexUserMarketplaceEntry -Config $config -Name $name
+        if (-not $userEntry -or $userEntry.Entry.source_type -ne 'git' -or -not (Test-GitSourceMatchesRepository -Git $git -Source $userEntry.Entry.source -Repository $repo)) {
+          Add-SyncFailure "Codex marketplace $name is not owned by the base user configuration; leaving it unchanged."
+          continue
+        }
+
+        Write-Output "==> Upgrading Codex marketplace: $name"
+        $upgradeAttempts = 3
+        for ($attempt = 1; $attempt -le $upgradeAttempts; $attempt++) {
+          $result = Invoke-AgentCli -Command $codex -Arguments @('plugin', 'marketplace', 'upgrade', $name) -Capture
+          $result.Output | Out-Host
+          if ($result.ExitCode -eq 0) { break }
+          $lockedActivation = ($result.Output -join "`n") -match '(?is)failed to move previous marketplace root out of the way.*?(os error (5|32|33)|access is denied)'
+          if (-not $lockedActivation -or $attempt -eq $upgradeAttempts) { break }
+          Write-Output "==> Upgrade blocked by a locked marketplace; retrying ($attempt/$upgradeAttempts)"
+          Start-Sleep -Seconds (2 * $attempt)
+        }
+        if ($result.ExitCode -eq 0) {
+          $marketplaceRoot = Join-Path (Join-Path $codexHome '.tmp/marketplaces') $name
+          $revisionResult = Invoke-AgentCli -Command $git -Arguments @('-C', $marketplaceRoot, 'rev-parse', 'HEAD') -Capture
+          if ($revisionResult.ExitCode -eq 0 -and @($revisionResult.Output).Count -gt 0) { $revision = $revisionResult.Output[0].Trim() }
+          if (-not $revision) {
+            Add-SyncFailure "Codex marketplace $name upgraded, but its installed revision could not be read."
+            continue
+          }
+        } else {
+          $lockedActivation = ($result.Output -join "`n") -match '(?is)failed to move previous marketplace root out of the way.*?(os error (5|32|33)|access is denied)'
+          if (-not $lockedActivation) {
+            Add-SyncFailure "Failed to upgrade Codex marketplace $name."
+            continue
+          }
+          $configuredRef = $entry.PSObject.Properties['ref']
+          if ($configuredRef -and $configuredRef.Value) {
+            Add-SyncFailure "Codex marketplace $name is pinned to ref '$($configuredRef.Value)' and remains registered on Git because its locked snapshot could not be replaced."
+            continue
+          }
+          Write-Output "==> Preparing an immutable Codex marketplace snapshot for $name"
+          try {
+            $snapshot = Get-CodexMarketplaceSnapshot -Git $git -Repository $repo -Name $name -SparsePaths @($marketplace.Sparse) -SnapshotRoot $snapshotRoot -MarketplacePlugins @($marketplace.Plugins)
+            $config = Get-CodexConfig -Process $appServer
+            $userEntry = Get-CodexUserMarketplaceEntry -Config $config -Name $name
+            if (-not $userEntry -or $userEntry.Entry.source_type -ne 'git' -or -not (Test-GitSourceMatchesRepository -Git $git -Source $userEntry.Entry.source -Repository $repo)) {
+              throw 'The base user marketplace registration changed before the snapshot could be activated.'
+            }
+            Set-CodexMarketplaceSource -Process $appServer -Name $name -SourcePath $snapshot.Path -ExpectedVersion $userEntry.Version -CurrentEntry $userEntry.Entry
+            $config = Get-CodexConfig -Process $appServer
+            $revision = $snapshot.Revision
+          } catch {
+            Add-SyncFailure "Codex marketplace $name could not switch to a local snapshot: $_"
+            continue
+          }
+        }
+      } elseif ($isManagedLocal) {
+        Write-Output "==> Refreshing managed local Codex marketplace: $name"
+        try {
+          $snapshot = Get-CodexMarketplaceSnapshot -Git $git -Repository $repo -Name $name -SparsePaths @($marketplace.Sparse) -SnapshotRoot $snapshotRoot -MarketplacePlugins @($marketplace.Plugins)
+          if (-not [string]::Equals($snapshot.Path, $currentSource, [StringComparison]::OrdinalIgnoreCase)) {
+            $userEntry = Get-CodexUserMarketplaceEntry -Config $config -Name $name
+            if (-not $userEntry -or $userEntry.Entry.source_type -ne 'local' -or -not [string]::Equals($userEntry.Entry.source, $currentSource, [StringComparison]::OrdinalIgnoreCase)) {
+              throw 'The base user marketplace registration changed before the snapshot could be activated.'
+            }
+            Set-CodexMarketplaceSource -Process $appServer -Name $name -SourcePath $snapshot.Path -ExpectedVersion $userEntry.Version -CurrentEntry $userEntry.Entry
+            $config = Get-CodexConfig -Process $appServer
+          }
+          $revision = $snapshot.Revision
+        } catch {
+          Add-SyncFailure "Managed Codex marketplace $name could not be refreshed: $_"
+          continue
+        }
+      } else {
+        Add-SyncFailure "Codex marketplace $name uses a local or unsupported source that this sync does not own; leaving it unchanged."
+        continue
       }
+
+      if ($entry.source_type -eq 'git') {
+        $config = Get-CodexConfig -Process $appServer
+      }
+      Update-CodexPlugins -Codex $codex -Config $config -Marketplace $marketplace -Name $name -Revision $revision -CacheRoot $cacheRoot -ReceiptRoot $receiptRoot
+      } catch {
+        Add-SyncFailure "Codex marketplace $($marketplace.Name) sync failed: $_"
+      }
+    }
+  } finally {
+    if ($appServer) {
+      try { $script:CodexAppServerInput.Flush(); $script:CodexAppServerInput.Dispose() } catch {}
+      try { $appServer.StandardInput.Close() } catch {}
+      if (-not $appServer.WaitForExit(3000)) { $appServer.Kill(); $appServer.WaitForExit() }
+      $appServer.Dispose()
     }
   }
 }
