@@ -34,23 +34,19 @@ docs/ 以下のADR・アーキテクチャ・インフラ・テスト・セッ�
 
 ## 作業方針
 
-- ファイル変更を含む作業では、既存の関連IssueまたはWork Itemを確認し、利用できる場合は再利用します。新規作成が必要な場合は、marketplaceのtfsugjp/skillsのskillを使用して、Azure BoardsではWork Item、GitHubではIssueを作成します。調査・レビューのみの依頼では、作成・更新しません。
-- ファイル変更を含む作業の実装計画は、ユーザーが内容を確認・承認してから、marketplaceのtfsugjp/skillsのskillを使用してWikiに登録してください。すでに同じ範囲の計画が承認されている場合は再確認せず、その計画を使用します。GitHubの場合のみ日本語と英語のplanを登録します。調査・レビューのみの依頼ではWikiを更新しません。
-
-### Gitリモートレポジトリなしの場合
-
-- issueやWork Itemは作成せず、ブランチ名ルールとコミットメッセージルールのみ適用します。
-- リモートなし、またはGitHub・Azure DevOps以外の場合、ブランチ名のissue番号部分は省略し、`prefix/説明`の形式を使用します。例: `feature/add-login-page`
+- GitHub／Azure DevOps では、次の作業時に該当サービスの tfsugjp/skills だけを読みます。読み込み済みの手順は再利用します。
+  - Issue／Work Item の再利用・作成時は `github-plan-issues`／`azure-devops-boards`。
+  - 承認済み計画の Wiki 登録時は `github-wiki-plan`／`azure-devops-wiki`。GitHub は日英で登録します。
+  - 実装開始・再開と進捗記録時は `github-work-tracking`／`azure-devops-work-tracking`。
+  - PR 作成・更新・許可済みマージ時は `github-pull-request`／`azure-devops-repos`。
+- 変更前に関連 Issue／Work Item を確定し、承認済み計画を Wiki に登録します。作業項目ごとに検証・コミットし、確認済みの項目をチェックしてコミット ID と結果をコメントします。自動・手動の受け入れ条件は分けます。
+- ソースとテストをまとめ、設計・ADR、利用者向け文書は別 PR にします。各 PR を Issue／Work Item に関連付け、依存順にスタックします。
+- 上記以外のリモートやリモートなしでは、指定がない限り外部登録を省き、`prefix/説明` 形式のブランチで項目別に検証・コミットして結果を報告します。
+- `task.md` は明示指定時のみ作成・更新します。仕様変更時の ADR は project-documentation の承認手順に従います。
 
 ### ドキュメント内のスクリプト
 
 - スクリプトまたはドキュメント内の実行例を作成・変更する場合は、`script-author` サブエージェントに委任します。委任できない場合は、そのエージェント定義の作成・検証ルールに従います。
-
-### 作業に関する記録
-
-- ファイル変更が依頼の範囲に含まれ、`docs/task.md`がある場合は、作業終了時に承認済みのplanに基づく作業内容と検証結果を記録します。関連IssueまたはWork Itemがある場合はリンクを貼ります。調査・レビューのみの依頼では、`docs/task.md`を変更しません。
-- 当初の`docs/task.md`, `docs/plan.md`にない仕様変更が生じた場合のADR記録は、project-documentationスキルの手順（`docs/adr/`以下、承認ゲート・変更履歴）に従います。
-- 実装計画のWiki登録は、上記の「Gitリモートレポジトリありの場合」に従います。GitHub・Azure DevOps以外のリモートには、個別の指示がない限りWiki登録を行いません。
 
 ## 補足
 
