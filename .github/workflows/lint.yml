@@ -58,7 +58,18 @@ jobs:
         shell: pwsh
         run: |
           Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
-          $results = Get-ChildItem -Recurse -Filter '*.ps1' |
+          # Upstream-synced skill sources stay verbatim; analyze repository-owned scripts.
+          $vendoredSkillsPath = [IO.Path]::GetFullPath(
+            [IO.Path]::Combine($PWD.Path, '.github', 'skills')
+          ) + [IO.Path]::DirectorySeparatorChar
+          $scriptFiles = Get-ChildItem -Recurse -File -Filter '*.ps1' |
+            Where-Object {
+              -not $_.FullName.StartsWith(
+                $vendoredSkillsPath,
+                [System.StringComparison]::OrdinalIgnoreCase
+              )
+            }
+          $results = $scriptFiles |
             Invoke-ScriptAnalyzer -Severity Warning,Error
           if ($results) {
             $results | Format-Table -AutoSize
