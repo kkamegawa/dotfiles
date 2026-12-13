@@ -332,6 +332,11 @@ function Test-CodexMarketplacePinned {
   return $false
 }
 
+function Test-CodexMarketplaceActivationLock {
+  param([Parameter(Mandatory = $true)] [AllowEmptyString()] [string] $Output)
+  return $Output -match '(?is)(?:failed to move previous marketplace root out of the way|failed to activate upgraded marketplace at).*?(?:os error (5|32|33)\b|access is denied|アクセスが拒否されました)'
+}
+
 function Get-CodexMarketplaceKeyPath {
   param([Parameter(Mandatory = $true)] [string] $Name)
   if ($Name -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or $Name -in @('.', '..')) { throw 'The Codex marketplace name is not a safe configuration key.' }
@@ -893,7 +898,7 @@ function Sync-CodexPlugin {
           $result = Invoke-AgentCli -Command $codex -Arguments @('plugin', 'marketplace', 'upgrade', $name) -Capture
           $result.Output | Out-Host
           if ($result.ExitCode -eq 0) { break }
-          $lockedActivation = ($result.Output -join "`n") -match '(?is)failed to move previous marketplace root out of the way.*?(os error (5|32|33)|access is denied)'
+          $lockedActivation = Test-CodexMarketplaceActivationLock -Output ($result.Output -join "`n")
           if (-not $lockedActivation -or $attempt -eq $upgradeAttempts) { break }
           Write-Output "==> Upgrade blocked by a locked marketplace; retrying ($attempt/$upgradeAttempts)"
           Start-Sleep -Seconds (2 * $attempt)
@@ -907,7 +912,6 @@ function Sync-CodexPlugin {
             continue
           }
         } else {
-          $lockedActivation = ($result.Output -join "`n") -match '(?is)failed to move previous marketplace root out of the way.*?(os error (5|32|33)|access is denied)'
           if (-not $lockedActivation) {
             Add-SyncFailure "Failed to upgrade Codex marketplace $name."
             continue
