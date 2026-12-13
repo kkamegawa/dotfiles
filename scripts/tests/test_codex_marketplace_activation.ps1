@@ -1,4 +1,10 @@
 ﻿# Verify the lock classification used by Codex marketplace retries and fallback.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Scope = 'Function', Target = '*', Justification = 'Test doubles accept production signatures while observing selected arguments.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Scope = 'Function', Target = '*', Justification = 'Test doubles do not change system state.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Scope = 'Function', Target = '*', Justification = 'Test doubles retain the production names they replace.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Scope = 'Function', Target = 'Start-Sleep', Justification = 'The test replaces the delay with a no-op.')]
+param()
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -12,7 +18,8 @@ if (-not $functionMatch.Success) {
   throw 'The Codex marketplace activation lock classifier was not found.'
 }
 
-Invoke-Expression $functionMatch.Value
+$classifierScript = [scriptblock]::Create($functionMatch.Value)
+. $classifierScript
 
 $cases = @(
   @{
@@ -65,7 +72,8 @@ $syncEnd = $source.IndexOf("`nforeach (`$step", $syncStart, [StringComparison]::
 if ($syncStart -lt 0 -or $syncEnd -lt 0) {
   throw 'The Codex marketplace sync function could not be extracted from the template.'
 }
-Invoke-Expression $source.Substring($syncStart, $syncEnd - $syncStart)
+$syncScript = [scriptblock]::Create($source.Substring($syncStart, $syncEnd - $syncStart))
+. $syncScript
 
 $script:SyncScenario = $null
 $script:SyncCalls = [System.Collections.Generic.List[object]]::new()
