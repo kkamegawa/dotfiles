@@ -22,8 +22,10 @@ agentPlugins:
         - visual-studio-extension
         - windows-shell-safety
         - wpf-xaml
-    - name: Microsoft-agent-skills
+    - name: microsoft-agent-skills
       repo: MicrosoftDocs/agent-skills
+      plugins:
+        - azure-agent-skills
     - name: azure-skills
       repo: microsoft/azure-skills
       plugins:
