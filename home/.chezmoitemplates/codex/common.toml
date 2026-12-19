@@ -123,4 +123,13 @@ url = "https://learn.microsoft.com/api/mcp"
 enabled = true
 max_concurrent_threads_per_session = 10
 default_subagent_model = "gpt-6-luna"
-default_subagent_reasoning_effort = "high"
+default_subagent_reasoning_effort = "xhigh"
+
+[mcp_servers.azure]
+command = "dotnet"
+args = ["dnx", "Azure.Mcp", "server", "start"]
+startup_timeout_sec = 180
+
+[mcp_servers.azure.env]
+AZURE_TOKEN_CREDENTIALS = "AzureCliCredential"
+DOTNET_NOLOGO = "1"
