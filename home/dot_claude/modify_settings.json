@@ -25,7 +25,8 @@
   (dict "dst" $permissions "key" "additionalDirectories" "pattern" (printf `^%s$` $scriptsPattern))
   (dict "dst" $permissions "key" "deny" "pattern" (printf `^Edit\(//?%s/\*\*\)$` $scriptsPattern))
   (dict "dst" $filesystem "key" "denyWrite" "pattern" (printf `^%s$` $scriptsPattern))
-  (dict "dst" $sandbox "key" "excludedCommands" "pattern" (printf `^node "%s/codex-companion\.mjs" (review|status|result|cancel) \*$` $scriptsPattern))
+  (dict "dst" $sandbox "key" "excludedCommands" "pattern" (printf `^node "%s/codex-companion\.mjs" (review|adversarial-review|status|result|cancel) \*$` $scriptsPattern))
+  (dict "dst" $permissions "key" "allow" "pattern" (printf `^Bash\(node "%s/codex-companion\.mjs" (review|adversarial-review|status|result|cancel) \*\)$` $scriptsPattern))
   (dict "dst" $permissions "key" "deny" "pattern" `^(Bash\((curl|wget):\*\)|PowerShell\((curl|wget|Invoke-WebRequest|Invoke-RestMethod) \*\))$`)
 -}}
   {{- $entries := get .dst .key -}}
@@ -98,10 +99,15 @@
     {{- $absolutePrefix := "/" -}}
     {{- if not (hasPrefix "/" $scripts) -}}{{- $absolutePrefix = "//" -}}{{- end -}}
     {{- $_ := set $managed.permissions "deny" (append $managed.permissions.deny (printf "Edit(%s%s/**)" $absolutePrefix $scripts)) -}}
+    {{- $allow := get $managed.permissions "allow" | default (list) -}}
+    {{- range list "review" "adversarial-review" "status" "result" "cancel" -}}
+      {{- $allow = append $allow (printf `Bash(node "%s/codex-companion.mjs" %s *)` $scripts .) -}}
+    {{- end -}}
+    {{- $_ := set $managed.permissions "allow" $allow -}}
     {{- if ne .chezmoi.os "windows" -}}
       {{- $_ := set $managed.sandbox.filesystem "denyWrite" (list $scripts) -}}
       {{- $excluded := $managed.sandbox.excludedCommands -}}
-      {{- range list "review" "status" "result" "cancel" -}}
+      {{- range list "review" "adversarial-review" "status" "result" "cancel" -}}
         {{- $excluded = append $excluded (printf `node "%s/codex-companion.mjs" %s *` $scripts .) -}}
       {{- end -}}
       {{- $_ := set $managed.sandbox "excludedCommands" $excluded -}}
