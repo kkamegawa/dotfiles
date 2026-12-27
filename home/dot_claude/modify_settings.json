@@ -4,7 +4,9 @@
   Unmanaged keys (plugins other than the declared ones, hooks injected by
   other tools, ...) are kept. The Codex review plugin and the plugins declared
   in .chezmoidata/agent-plugins.yaml default to enabled when their setting is
-  absent, while an explicit enabledPlugins choice is preserved.
+  absent, while an explicit enabledPlugins choice is preserved. Declared
+  marketplaces opt in to auto-update, which is off by default for third parties.
+  openai-codex stays off: the sandbox exceptions below follow its installed version.
   See docs/ai-tool-config.md.
 */ -}}
 {{- $claudeHome := (includeTemplate "claude/paths" . | fromJson).claudeHome -}}
@@ -65,7 +67,7 @@
 {{- $declaredMarketplaces := dict -}}
 {{- range .agentPlugins.marketplaces -}}
   {{- if or (not (hasKey . "tools")) (has "claude" .tools) -}}
-    {{- $_ := set $declaredMarketplaces .name (dict "source" (dict "source" "github" "repo" .repo)) -}}
+    {{- $_ := set $declaredMarketplaces .name (dict "source" (dict "source" "github" "repo" .repo) "autoUpdate" true) -}}
     {{- $marketplace := .name -}}
     {{- range .plugins -}}
       {{- $defaultPlugins = append $defaultPlugins (printf "%s@%s" . $marketplace) -}}

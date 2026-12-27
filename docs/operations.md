@@ -144,8 +144,20 @@ git log --show-signature -1
 
 マーケットプレースと有効にするプラグインは `home/.chezmoidata/agent-plugins.yaml` で宣言します。追加・削除するときはこのファイルを編集して `chezmoi apply` を実行してください。
 
-- Claude Code: `~/.claude/settings.json` の `extraKnownMarketplaces` と `enabledPlugins` に反映されます。取得は Claude Code が行うので、新しいセッションを開始するか `/reload-plugins` を実行してください。個別に無効にしたい場合は `enabledPlugins` を `false` にすれば、`chezmoi apply` 後も保持されます
+- Claude Code: `~/.claude/settings.json` の `extraKnownMarketplaces` と `enabledPlugins` に反映されます。取得は Claude Code が行うので、新しいセッションを開始するか `/reload-plugins` を実行してください。宣言したマーケットプレースは `autoUpdate: true` なので、インストール済みのプラグインもセッション開始後にバックグラウンドで更新されます（`openai-codex` は対象外）。すぐに更新したい場合は下記のコマンドを実行し、Claude Code を再起動してください。個別に無効にしたい場合は `enabledPlugins` を `false` にすれば、`chezmoi apply` 後も保持されます
 - GitHub Copilot CLI と Codex: `chezmoi apply` / `chezmoi update` のたびに `run_after_60-sync-agent-plugins` が各ツールの `plugin` CLI でマーケットプレースを登録・更新し、プラグインをインストールします。一部が失敗しても警告を出して残りを続け、`chezmoi apply` は止まりません。再試行は `chezmoi apply` を再実行してください
+
+Claude Code のプラグインを手動で更新するコマンドは、Bash と PowerShell 7 で共通です。
+
+```bash
+claude plugin marketplace update <marketplace>
+claude plugin update <plugin>@<marketplace>
+```
+
+```powershell
+claude plugin marketplace update <marketplace>
+claude plugin update <plugin>@<marketplace>
+```
 
 宣言から外したマーケットプレースやプラグインは自動では削除されません。不要になったものは各ツールで削除してください。
 
