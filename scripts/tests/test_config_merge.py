@@ -464,15 +464,17 @@ class ClaudeMergeTest(MergeTestCase):
         # A declared marketplace replaces the old entry whole instead of merging source types.
         self.assertEqual(
             marketplaces["tfsugjp-agent-skills"],
-            {"source": {"source": "github", "repo": "tfsugjp/skills"}},
+            {"source": {"source": "github", "repo": "tfsugjp/skills"}, "autoUpdate": True},
         )
         self.assertEqual(
             marketplaces["azure-skills"],
-            {"source": {"source": "github", "repo": "microsoft/azure-skills"}},
+            {"source": {"source": "github", "repo": "microsoft/azure-skills"}, "autoUpdate": True},
         )
         self.assertIn("openai-codex", marketplaces)
+        # Its sandbox exceptions follow the installed version, so it must not update in the background.
+        self.assertNotIn("autoUpdate", marketplaces["openai-codex"])
         self.assertIn("Bash(make:*)", data["permissions"]["allow"])
-        self.assertIn("Bash(git status:*)", data["permissions"]["allow"])
+        self.assertIn("Bash(git:*)", data["permissions"]["allow"])
         self.assertIn("Bash(local-deny)", data["permissions"]["deny"])
         self.assertIn("/tmp/user-workspace", data["permissions"]["additionalDirectories"])
         self.assertIn("/tmp/user-readable", data["sandbox"]["filesystem"]["allowRead"])

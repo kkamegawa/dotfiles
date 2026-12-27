@@ -93,7 +93,7 @@ macOS overlay は `~/.local/share/mise`、`~/.config/mise`、`~/.dotnet`、`~/.n
 
 MCP サーバー名はツール名に含まれる（`permissions.allow` の `mcp__microsoft-learn__*`）ため、サーバーはその名前で登録する必要があります。`~/.claude.json` はセッション状態を含むため、このリポジトリでは管理しません。`home/run_after_70-setup-claude-mcp.{sh,ps1}` が、ユーザースコープの `microsoft-learn` サーバーが未登録なら `chezmoi apply` のたびに登録し、`claude` が PATH にない場合はスキップします。
 
-プラグインのマーケットプレースは `home/.chezmoidata/agent-plugins.yaml` で宣言します。Claude Code では、宣言したマーケットプレースを `extraKnownMarketplaces` にリポジトリ所有として展開し、宣言したプラグインの `enabledPlugins` は未設定のときだけ `true` を入れます（`enabledPlugins` の値はローカル所有のまま）。旧 APM が登録した `apm-p-*` のマーケットプレースとプラグインのキーは取り除きます。Copilot CLI と Codex は `run_after_60-sync-agent-plugins.{sh,ps1}` が各ツールの `plugin` CLI で登録するため、Codex の `marketplaces.*` と `plugins.*` は引き続きアプリ所有です。
+プラグインのマーケットプレースは `home/.chezmoidata/agent-plugins.yaml` で宣言します。Claude Code では、宣言したマーケットプレースを `extraKnownMarketplaces` にリポジトリ所有として `autoUpdate: true` 付きで展開し、宣言したプラグインの `enabledPlugins` は未設定のときだけ `true` を入れます（`enabledPlugins` の値はローカル所有のまま）。旧 APM が登録した `apm-p-*` のマーケットプレースとプラグインのキーは取り除きます。Copilot CLI と Codex は `run_after_60-sync-agent-plugins.{sh,ps1}` が各ツールの `plugin` CLI で登録するため、Codex の `marketplaces.*` と `plugins.*` は引き続きアプリ所有です。
 
 ### sandbox 外で実行する git / gh
 
@@ -180,3 +180,4 @@ chezmoi apply ~/.codex/config.toml ~/.claude/settings.json
 | 2026-12-05 | APM で候補フォルダーへ取得し Python で反映していたが、1件の失敗で全体が中止され、多くのマーケットプレースが届いていなかった | APM を廃止し、`home/.chezmoidata/agent-plugins.yaml` の宣言を Claude Code は `settings.json` へ、Copilot CLI と Codex は各ツールの `plugin` CLI で登録（Issue 146） | 各ツールのネイティブなマーケットプレース機能に取得・更新を任せ、失敗をツール・プラグイン単位に閉じ込める | 会話で方針を承認 |
 | 2026-11-16 | Codex と Claude Code の間でレビュー情報を安全に渡せなかった | レビュー専用 Codex MCP サーバーを追加し、公式 Codex プラグインを既定で有効にして、確認済みのユーザースコープ導入先から sandbox 例外を生成 | 明示された差分とコンテキストだけを渡し、ツール権限を制限し、入れ子レビューを防ぎ、プラグイン更新時に古い sandbox 例外を置換する | 実装計画は会話で承認済み |
 | 2026-12-09 | `allowUnsandboxedCommands: false` と curl / wget / `Invoke-WebRequest` / `Invoke-RestMethod` の deny、配布元ドメインは許可しない | sandbox 不可時は通常の許可フローで実行し、ダウンロード系 6 ルールを ask に移して既存の deny から除去、`az *` を sandbox 除外、.NET・Microsoft の配布元とドキュメントのホストを許可（Issue 151） | ネイティブ Windows で PowerShell ツールが全拒否され、ダウンロードも確認なしで拒否されていた | 会話で計画を承認 |
+| 2026-12-27 | Claude Code のマーケットプレースは登録と有効化だけを宣言し、更新は既定値（サードパーティは自動更新なし）に任せていた | 宣言したマーケットプレースに `autoUpdate: true` を付ける。`openai-codex` は対象外（Issue 178） | Copilot CLI と Codex だけが更新され、Claude Code のプラグインが取得時のバージョンに留まっていた | 会話で方針を承認 |
