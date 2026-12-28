@@ -1,9 +1,7 @@
 #!/bin/sh
 # Linux/macOS: run_after_60-sync-agent-plugins.sh
-# Register the plugin marketplaces declared in .chezmoidata/agent-plugins.yaml with
-# GitHub Copilot CLI and Codex, refresh them, and install the listed plugins.
-# Copilot plugins that are already installed are updated instead of reinstalled.
-# Claude Code is configured declaratively through its settings file and is not handled here.
+# Refresh declared marketplaces for Claude Code, GitHub Copilot CLI, and Codex.
+# Update installed Claude Code plugins in user scope; Copilot CLI and Codex also install declared plugins.
 # Runs on every chezmoi apply. Fail-soft: every failing step prints a warning, the run
 # continues, and the script always exits 0. See docs/architecture.md.
 
@@ -127,6 +125,34 @@ $MARKETPLACES
 EOF
 }
 
+sync_claude() {
+  CLAUDE_SYNC_COMMAND=$(command -v claude 2>/dev/null) || {
+    warn "Skipping Claude Code plugins because claude was not found in PATH."
+    return
+  }
+  CLAUDE_SYNC_NODE=$(command -v node 2>/dev/null) || {
+    fail "Skipping Claude Code plugin sync because node was not found in PATH."
+    return
+  }
+
+  CLAUDE_SYNC_DIRECTORY="$HOME/.local/share/dotfiles/claude-plugins"
+  CLAUDE_SYNC_HELPER="$CLAUDE_SYNC_DIRECTORY/sync.mjs"
+  CLAUDE_SYNC_DECLARATIONS="$CLAUDE_SYNC_DIRECTORY/marketplaces.json"
+  if [ ! -f "$CLAUDE_SYNC_HELPER" ]; then
+    fail "Claude Code plugin sync helper was not found at $CLAUDE_SYNC_HELPER."
+    return
+  fi
+  if [ ! -f "$CLAUDE_SYNC_DECLARATIONS" ]; then
+    fail "Claude Code marketplace declarations were not found at $CLAUDE_SYNC_DECLARATIONS."
+    return
+  fi
+
+  echo "==> Syncing Claude Code plugin marketplaces"
+  if ! "$CLAUDE_SYNC_NODE" "$CLAUDE_SYNC_HELPER" "$CLAUDE_SYNC_DECLARATIONS" "$CLAUDE_SYNC_COMMAND" </dev/null; then
+    fail "Claude Code plugin sync reported one or more failures."
+  fi
+}
+
 # codex_add_marketplace REPO SPARSE_LIST: add a Codex marketplace with optional
 # comma-separated sparse checkout paths. Positional parameters are local to the function.
 codex_add_marketplace() {
@@ -206,6 +232,7 @@ $MARKETPLACES
 EOF
 }
 
+sync_claude
 sync_copilot
 sync_codex
 

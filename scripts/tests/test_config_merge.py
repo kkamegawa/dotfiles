@@ -39,19 +39,21 @@ class MergeTestCase(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def apply(self, target: Path) -> subprocess.CompletedProcess:
+    def apply(self, target: Path, override_data: dict | None = None) -> subprocess.CompletedProcess:
         # A whole-tree apply creates the parent directory; a single-target apply needs it to exist.
         target.parent.mkdir(parents=True, exist_ok=True)
+        command = [
+            CHEZMOI,
+            "--source", str(REPO),
+            "--destination", str(self.dest),
+            "--persistent-state", str(self.tmp / "state.boltdb"),
+            "--config", str(self.config),
+        ]
+        if override_data is not None:
+            command.extend(["--override-data", json.dumps(override_data)])
+        command.extend(["--no-tty", "apply", "--exclude", "scripts", str(target)])
         return subprocess.run(
-            [
-                CHEZMOI,
-                "--source", str(REPO),
-                "--destination", str(self.dest),
-                "--persistent-state", str(self.tmp / "state.boltdb"),
-                "--config", str(self.config),
-                "--no-tty",
-                "apply", "--exclude", "scripts", str(target),
-            ],
+            command,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -429,6 +431,31 @@ class ClaudeMergeTest(MergeTestCase):
         self.assertEqual(data["env"]["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "60")
         self.assertEqual(data["statusLine"]["args"], [f"{CLAUDE_HOME}/hooks/statusline.mjs"])
         self.assertIs(data["enabledPlugins"]["codex@openai-codex"], True)
+
+    def test_future_declared_marketplaces_default_to_auto_update(self):
+        target = self.dest / self.REL
+        data = {
+            "agentPlugins": {
+                "marketplaces": [
+                    {
+                        "name": "future-marketplace",
+                        "repo": "example/future-marketplace",
+                        "plugins": ["future-plugin"],
+                    }
+                ]
+            }
+        }
+        result = self.apply(target, override_data=data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = self.load()
+        self.assertEqual(
+            output["extraKnownMarketplaces"]["future-marketplace"],
+            {
+                "source": {"source": "github", "repo": "example/future-marketplace"},
+                "autoUpdate": True,
+            },
+        )
+        self.assertIs(output["enabledPlugins"]["future-plugin@future-marketplace"], True)
 
     def test_macos_environment_is_managed_without_dropping_other_env(self):
         self.apply(self.dest / self.REL)
