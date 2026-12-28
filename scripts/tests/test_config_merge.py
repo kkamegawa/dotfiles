@@ -223,6 +223,71 @@ class CodexMergeTest(MergeTestCase):
         self.assertNotIn("windows", self.load())
 
 
+class CopilotMergeTest(MergeTestCase):
+    REL = ".copilot/settings.json"
+
+    def load(self) -> dict:
+        return json.loads((self.dest / self.REL).read_text(encoding="utf-8"))
+
+    def test_retired_apm_entries_are_removed_and_local_choices_survive(self):
+        target = self.write(
+            self.REL,
+            json.dumps(
+                {
+                    "enabledPlugins": {
+                        "azure@apm": True,
+                        "azure@apm-p-abc123": True,
+                        "azure@apm-p-def456": False,
+                        "azure@apm-extra": True,
+                        "azure@apm-p-abc123-extra": False,
+                        "wt-agent-hooks@wt-local": True,
+                        "winui@win-dev-skills": False,
+                        "local-tool@local": True,
+                    },
+                    "extraKnownMarketplaces": {
+                        "apm": {"source": {"source": "directory", "path": "/tmp/apm"}},
+                        "apm-p-abc123": {"source": {"source": "directory", "path": "/tmp/apm-abc123"}},
+                        "apm-p-def456": {"source": {"source": "directory", "path": "/tmp/apm-def456"}},
+                        "apm-extra": {"source": {"source": "directory", "path": "/tmp/apm-extra"}},
+                        "apm-p-abc123-extra": {
+                            "source": {"source": "directory", "path": "/tmp/apm-abc123-extra"}
+                        },
+                        "wt-local": {"source": {"source": "directory", "path": "/tmp/wt-local"}},
+                        "win-dev-skills": {
+                            "source": {"source": "github", "repo": "microsoft/win-dev-skills"}
+                        },
+                        "local": {"source": {"source": "directory", "path": "/tmp/local"}},
+                    },
+                    "appSetting": "preserve",
+                }
+            ),
+        )
+
+        result = self.apply(target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = self.load()
+        plugins = data["enabledPlugins"]
+        for key in ("azure@apm", "azure@apm-p-abc123", "azure@apm-p-def456"):
+            self.assertNotIn(key, plugins)
+        self.assertTrue(plugins["azure@apm-extra"])
+        self.assertFalse(plugins["azure@apm-p-abc123-extra"])
+        self.assertTrue(plugins["wt-agent-hooks@wt-local"])
+        self.assertFalse(plugins["winui@win-dev-skills"])
+        self.assertTrue(plugins["local-tool@local"])
+
+        marketplaces = data["extraKnownMarketplaces"]
+        for name in ("apm", "apm-p-abc123", "apm-p-def456"):
+            self.assertNotIn(name, marketplaces)
+        for name in ("apm-extra", "apm-p-abc123-extra", "wt-local", "win-dev-skills", "local"):
+            self.assertIn(name, marketplaces)
+        self.assertEqual(data["appSetting"], "preserve")
+
+        first = target.read_bytes()
+        result = self.apply(target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(target.read_bytes(), first)
+
+
 class ClaudeMergeTest(MergeTestCase):
     REL = ".claude/settings.json"
 
