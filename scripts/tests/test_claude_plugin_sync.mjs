@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -124,6 +124,28 @@ test('registers a missing declared marketplace, verifies its registry entry, the
     installed: [{ id: 'new-plugin@new-skills', scope: 'user', enabled: true }],
   });
   const calls = [];
+  const settingsPath = path.join(state.configDir, 'settings.json');
+  const originalSettings = [
+    '{',
+    '  "$schema": "https://example.invalid/schema.json",',
+    '  "model": "sonnet",',
+    '  "statusLine": {',
+    '    "type": "command",',
+    '    "command": "statusline",',
+    '    "args": ["--compact"],',
+    '    "timeout": 3000',
+    '  },',
+    '  "attribution": false,',
+    '  "enabledPlugins": { "new-plugin@new-skills": true },',
+    '  "extraKnownMarketplaces": {',
+    '    "new-skills": {',
+    '      "source": { "source": "github", "repo": "owner/new-skills" }',
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+  writeFileSync(settingsPath, originalSettings, 'utf8');
   try {
     const result = syncClaudePlugins({
       declarations: state.declarations,
@@ -137,6 +159,11 @@ test('registers a missing declared marketplace, verifies its registry entry, the
         if (args[0] === 'plugin' && args[1] === 'marketplace' && args[2] === 'add') {
           const knownPath = path.join(state.configDir, 'plugins', 'known_marketplaces.json');
           writeFileSync(knownPath, JSON.stringify({ 'new-skills': source(declaration.repo) }));
+          const normalized = JSON.parse(readFileSync(settingsPath, 'utf8'));
+          delete normalized.statusLine.args;
+          delete normalized.statusLine.timeout;
+          normalized.attribution = { commit: '', pr: '', sessionUrl: false };
+          writeFileSync(settingsPath, JSON.stringify(normalized, null, 2) + '\n', 'utf8');
           return successful();
         }
         if (args[0] === 'plugin' && args[1] === 'list') return successful(JSON.stringify(state.installed));
@@ -151,6 +178,7 @@ test('registers a missing declared marketplace, verifies its registry entry, the
     assert.deepEqual(result.updatedMarketplaces, ['new-skills']);
     assert.deepEqual(result.updatedPlugins, ['new-plugin@new-skills']);
     assert.deepEqual(result.failures, []);
+    assert.equal(readFileSync(settingsPath, 'utf8'), originalSettings);
   } finally {
     state.cleanup();
   }
@@ -179,6 +207,66 @@ test('skips marketplace registration when every declared plugin is explicitly di
     assert.deepEqual(calls, []);
     assert.deepEqual(result.skipped, ['disabled-market']);
     assert.deepEqual(result.failures, []);
+  } finally {
+    state.cleanup();
+  }
+});
+
+test('does not overwrite unrelated settings changes made during marketplace registration', () => {
+  const declaration = { name: 'new-skills', repo: 'owner/new-skills', plugins: ['new-plugin'] };
+  const state = fixture({
+    declarations: { marketplaces: [declaration] },
+    settings: {
+      enabledPlugins: { 'new-plugin@new-skills': true },
+      extraKnownMarketplaces: { 'new-skills': source(declaration.repo) },
+    },
+    known: {},
+  });
+  const settingsPath = path.join(state.configDir, 'settings.json');
+  const originalSettings = [
+    '{',
+    '  "model": "sonnet",',
+    '  "statusLine": { "type": "command", "command": "statusline", "args": ["--compact"], "timeout": 3000 },',
+    '  "attribution": false,',
+    '  "enabledPlugins": { "new-plugin@new-skills": true },',
+    '  "extraKnownMarketplaces": { "new-skills": { "source": { "source": "github", "repo": "owner/new-skills" } } }',
+    '}',
+    '',
+  ].join('\n');
+  writeFileSync(settingsPath, originalSettings, 'utf8');
+  const calls = [];
+  let concurrentSettings;
+  try {
+    const result = syncClaudePlugins({
+      declarations: state.declarations,
+      configDir: state.configDir,
+      claudeCommand: 'claude-test-double',
+      home: state.root,
+      warn: () => {},
+      output: () => {},
+      runCli: (_command, args) => {
+        calls.push(args);
+        if (args[0] === 'plugin' && args[1] === 'marketplace' && args[2] === 'add') {
+          writeFileSync(
+            path.join(state.configDir, 'plugins', 'known_marketplaces.json'),
+            JSON.stringify({ 'new-skills': source(declaration.repo) }),
+          );
+          const changed = JSON.parse(readFileSync(settingsPath, 'utf8'));
+          delete changed.statusLine.args;
+          delete changed.statusLine.timeout;
+          changed.attribution = { commit: '', pr: '', sessionUrl: false };
+          changed.model = 'opus';
+          concurrentSettings = JSON.stringify(changed, null, 2) + '\n';
+          writeFileSync(settingsPath, concurrentSettings, 'utf8');
+        }
+        return successful();
+      },
+    });
+    assert.ok(result.failures.includes('new-skills'));
+    assert.equal(readFileSync(settingsPath, 'utf8'), concurrentSettings);
+    assert.deepEqual(calls, [
+      ['plugin', 'marketplace', 'add', 'owner/new-skills', '--scope', 'user'],
+    ]);
   } finally {
     state.cleanup();
   }

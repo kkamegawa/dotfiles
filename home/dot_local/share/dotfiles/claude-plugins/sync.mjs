@@ -1,7 +1,22 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fchmodSync,
+  fstatSync,
+  fsyncSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { retireApmMarketplaces } from './retire-apm.mjs';
 
@@ -20,6 +35,102 @@ function readObject(filePath, description, warn, { optional = false } = {}) {
     warn(`Cannot read ${description}; skipped Claude Code plugin sync (${error.message}).`);
     return null;
   }
+}
+
+function readRegularSettings(filePath) {
+  const before = lstatSync(filePath);
+  if (before.isSymbolicLink()) throw new Error('settings.json is a symlink');
+  if (!before.isFile()) throw new Error('settings.json is not a regular file');
+
+  const noFollow = constants.O_NOFOLLOW || 0;
+  const descriptor = openSync(filePath, constants.O_RDONLY | noFollow);
+  try {
+    const opened = fstatSync(descriptor);
+    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) {
+      throw new Error('settings.json changed while it was being opened');
+    }
+    const bytes = readFileSync(descriptor);
+    const after = lstatSync(filePath);
+    if (after.isSymbolicLink() || after.dev !== opened.dev || after.ino !== opened.ino
+      || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || bytes.length !== opened.size) {
+      throw new Error('settings.json changed while it was being read');
+    }
+    const value = JSON.parse(bytes.toString('utf8'));
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('settings.json must contain a JSON object');
+    }
+    return {
+      bytes,
+      value,
+      mode: before.mode & 0o7777,
+      dev: opened.dev,
+      ino: opened.ino,
+      mtimeMs: opened.mtimeMs,
+    };
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+function isAllowedMarketplaceAddSettings(original, updated) {
+  const expected = JSON.parse(JSON.stringify(original));
+  const originalStatus = original.statusLine;
+  const updatedStatus = updated.statusLine;
+  if (originalStatus && typeof originalStatus === 'object' && !Array.isArray(originalStatus)) {
+    for (const key of ['args', 'timeout']) {
+      const hadOriginal = Object.hasOwn(originalStatus, key);
+      const hasUpdated = updatedStatus && typeof updatedStatus === 'object'
+        && !Array.isArray(updatedStatus) && Object.hasOwn(updatedStatus, key);
+      if (hadOriginal && !hasUpdated) delete expected.statusLine[key];
+    }
+  }
+  if (original.attribution === false
+    && isDeepStrictEqual(updated.attribution, { commit: '', pr: '', sessionUrl: false })) {
+    expected.attribution = { commit: '', pr: '', sessionUrl: false };
+  }
+  return isDeepStrictEqual(expected, updated);
+}
+
+function replaceSettingsIfUnchanged(filePath, currentSnapshot, originalSnapshot) {
+  const directory = path.dirname(filePath);
+  const temporaryPath = path.join(
+    directory,
+    `.${path.basename(filePath)}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`,
+  );
+  let descriptor;
+  let created = false;
+  try {
+    descriptor = openSync(temporaryPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, originalSnapshot.mode);
+    created = true;
+    writeFileSync(descriptor, originalSnapshot.bytes);
+    fchmodSync(descriptor, originalSnapshot.mode);
+    fsyncSync(descriptor);
+    closeSync(descriptor);
+    descriptor = undefined;
+
+    const latest = readRegularSettings(filePath);
+    if (!latest.bytes.equals(currentSnapshot.bytes)
+      || latest.mode !== currentSnapshot.mode
+      || latest.dev !== currentSnapshot.dev
+      || latest.ino !== currentSnapshot.ino
+      || latest.mtimeMs !== currentSnapshot.mtimeMs) {
+      throw new Error('settings.json changed before the guarded restore');
+    }
+    renameSync(temporaryPath, filePath);
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor);
+    if (created && existsSync(temporaryPath)) unlinkSync(temporaryPath);
+  }
+}
+
+function restoreMarketplaceAddSettings(filePath, before) {
+  const after = readRegularSettings(filePath);
+  if (after.bytes.equals(before.bytes)) return true;
+  if (!isAllowedMarketplaceAddSettings(before.value, after.value)) {
+    throw new Error('settings.json changed beyond Claude Code marketplace-add normalizations');
+  }
+  replaceSettingsIfUnchanged(filePath, after, before);
+  return true;
 }
 
 function parseMarketplaceDeclarations(value) {
@@ -168,11 +279,30 @@ export function syncClaudePlugins({
 
     let registryEntry = known[marketplace.name];
     if (!registryEntry) {
+      let beforeAdd;
+      try {
+        beforeAdd = readRegularSettings(settingsPath);
+        if (!isDeepStrictEqual(beforeAdd.value, settings)) {
+          throw new Error('settings.json changed after the user marketplace declarations were read');
+        }
+      } catch (error) {
+        warn(`Cannot safely add Claude Code marketplace ${marketplace.name}: ${error.message}`);
+        failures.push(marketplace.name);
+        continue;
+      }
+
       output(`==> Adding Claude Code marketplace: ${marketplace.name} (${marketplace.repo})`);
       const added = runUserCli(claudeCommand, [
         'plugin', 'marketplace', 'add', marketplace.repo, '--scope', 'user',
       ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000 });
       const addError = resultError(added);
+      try {
+        restoreMarketplaceAddSettings(settingsPath, beforeAdd);
+      } catch (error) {
+        warn(`Could not safely restore Claude Code settings after adding ${marketplace.name}: ${error.message}`);
+        failures.push(marketplace.name);
+        continue;
+      }
       if (addError) {
         warn(`Failed to register Claude Code marketplace ${marketplace.name}: ${addError}`);
         failures.push(marketplace.name);
