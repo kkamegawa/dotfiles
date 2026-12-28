@@ -424,7 +424,7 @@ class ClaudeMergeTest(MergeTestCase):
                         },
                     },
                     "permissions": {
-                        "allow": ["Bash(make:*)"],
+                        "allow": ["Bash(make:*)", "Bash(git status:*)"],
                         "deny": ["Bash(local-deny)"],
                         "additionalDirectories": ["/tmp/user-workspace"],
                     },

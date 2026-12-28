@@ -74,10 +74,20 @@ class ClaudeReviewSettingsTest(unittest.TestCase):
     def commands(self, data):
         return data.get("sandbox", {}).get("excludedCommands", [])
 
+    def assert_review_permissions(self, data, install_path):
+        allowed = data["permissions"]["allow"]
+        expected = [
+            f'Bash(node "{install_path}/scripts/codex-companion.mjs" {name} *)'
+            for name in ("review", "adversarial-review", "status", "result", "cancel")
+        ]
+        self.assertTrue(set(expected).issubset(allowed))
+        self.assertFalse(any("codex-companion.mjs" in rule and " task " in rule for rule in allowed))
+
     def test_installed_user_plugin_defaults_enabled_and_adds_review_commands(self):
         install_path = self.install().as_posix()
         self.assertEqual(self.apply().returncode, 0)
         data = self.load()
+        self.assert_review_permissions(data, install_path)
         self.assertIs(data["enabledPlugins"]["codex@openai-codex"], True)
         self.assertEqual(data["env"]["DOTFILES_CODEX_FROM_CLAUDE"], "1")
         scripts = f"{install_path}/scripts"
@@ -86,11 +96,12 @@ class ClaudeReviewSettingsTest(unittest.TestCase):
         self.assertIn(f"Edit({absolute_prefix}{scripts}/**)", data["permissions"]["deny"])
         self.assertIn(scripts, data["sandbox"]["filesystem"]["denyWrite"])
         commands = self.commands(data)
-        self.assertEqual(len([c for c in commands if "codex-companion.mjs" in c]), 4)
+        self.assertEqual(len([c for c in commands if "codex-companion.mjs" in c]), 5)
         self.assertEqual(
-            commands[-4:],
+            commands[-5:],
             [
                 f'node "{install_path}/scripts/codex-companion.mjs" review *',
+                f'node "{install_path}/scripts/codex-companion.mjs" adversarial-review *',
                 f'node "{install_path}/scripts/codex-companion.mjs" status *',
                 f'node "{install_path}/scripts/codex-companion.mjs" result *',
                 f'node "{install_path}/scripts/codex-companion.mjs" cancel *',
@@ -122,12 +133,20 @@ class ClaudeReviewSettingsTest(unittest.TestCase):
             ),
             encoding="utf-8",
         )
+        old_allow = [f'Bash(node "{old}/scripts/codex-companion.mjs" {name} *)'
+                     for name in ("review", "adversarial-review", "status", "result", "cancel")]
+        existing = json.loads(self.target.read_text(encoding="utf-8"))
+        existing["permissions"]["allow"] = old_allow + ['Bash(node "/custom/path" review *)']
+        self.target.write_text(json.dumps(existing), encoding="utf-8")
         current = self.install("1.0.7").as_posix()
         self.assertEqual(self.apply().returncode, 0)
         data = self.load()
         commands = self.commands(data)
         self.assertTrue(set(old_commands).isdisjoint(commands))
-        self.assertEqual(sum(f'"{current}/scripts/codex-companion.mjs"' in c for c in commands), 4)
+        self.assertEqual(sum(f'"{current}/scripts/codex-companion.mjs"' in c for c in commands), 5)
+        self.assert_review_permissions(data, current)
+        self.assertTrue(set(old_allow).isdisjoint(data["permissions"]["allow"]))
+        self.assertIn('Bash(node "/custom/path" review *)', data["permissions"]["allow"])
         self.assertTrue(set(unmanaged).issubset(commands))
         self.assertEqual(data["enabledPlugins"]["other@market"], True)
         self.assertNotIn(old_scripts, data["permissions"]["additionalDirectories"])
@@ -145,6 +164,7 @@ class ClaudeReviewSettingsTest(unittest.TestCase):
         data = self.load()
         self.assertIs(data["enabledPlugins"]["codex@openai-codex"], False)
         self.assertFalse(any("codex-companion.mjs" in c for c in self.commands(data)))
+        self.assertFalse(any("codex-companion.mjs" in c for c in data["permissions"]["allow"]))
         self.assertIn("gh *", self.commands(data))
         self.assertNotIn(scripts, data["permissions"]["additionalDirectories"])
         self.assertNotIn(scripts, data["sandbox"]["filesystem"]["denyWrite"])
@@ -174,6 +194,7 @@ class ClaudeReviewSettingsTest(unittest.TestCase):
         data = self.load()
         self.assertFalse(any("codex-companion.mjs" in c for c in self.commands(data)))
         self.assertIn(scripts, data["permissions"]["additionalDirectories"])
+        self.assert_review_permissions(data, self.home.as_posix() + "/.claude/plugins/cache/openai-codex/codex/1.2.3")
         self.assertNotIn(scripts, data["sandbox"]["filesystem"].get("denyWrite", []))
 
 
