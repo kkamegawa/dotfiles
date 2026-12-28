@@ -1,8 +1,6 @@
 # Windows: run_after_60-sync-agent-plugins.ps1
-# Register the plugin marketplaces declared in .chezmoidata/agent-plugins.yaml with
-# GitHub Copilot CLI and Codex, refresh them, and install the listed plugins.
-# Copilot plugins that are already installed are updated instead of reinstalled.
-# Claude Code is configured declaratively through its settings file and is not handled here.
+# Refresh declared marketplaces for Claude Code, GitHub Copilot CLI, and Codex.
+# Update installed Claude Code plugins in user scope; Copilot CLI and Codex also install declared plugins.
 # Runs on every chezmoi apply. Fail-soft: every failing step prints a warning, the run
 # continues, and the script always exits 0. Works on PowerShell 7 and Windows PowerShell 5.1.
 # See docs/architecture.md.
@@ -809,6 +807,38 @@ function Sync-CopilotPlugin {
   }
 }
 
+function Sync-ClaudePlugin {
+  $claude = Resolve-AgentCli -Name 'claude'
+  if (-not $claude) {
+    Write-Warning 'Skipping Claude Code plugins because claude was not found in PATH.'
+    return
+  }
+
+  $node = Resolve-AgentCli -Name 'node'
+  if (-not $node) {
+    Add-SyncFailure 'Skipping Claude Code plugin sync because node was not found in PATH.'
+    return
+  }
+
+  $pluginDirectory = Join-Path $HOME '.local/share/dotfiles/claude-plugins'
+  $helper = Join-Path $pluginDirectory 'sync.mjs'
+  $declarations = Join-Path $pluginDirectory 'marketplaces.json'
+  if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) {
+    Add-SyncFailure "Claude Code plugin sync helper was not found at $helper."
+    return
+  }
+  if (-not (Test-Path -LiteralPath $declarations -PathType Leaf)) {
+    Add-SyncFailure "Claude Code marketplace declarations were not found at $declarations."
+    return
+  }
+
+  Write-Output '==> Syncing Claude Code plugin marketplaces'
+  $result = Invoke-AgentCli -Command $node -Arguments @($helper, $declarations, $claude)
+  if ($result.ExitCode -ne 0) {
+    Add-SyncFailure 'Claude Code plugin sync reported one or more failures.'
+  }
+}
+
 function Sync-CodexPlugin {
   $codex = Resolve-CodexCli
   if (-not $codex) {
@@ -982,7 +1012,7 @@ function Sync-CodexPlugin {
   }
 }
 
-foreach ($step in @('Sync-CopilotPlugin', 'Sync-CodexPlugin')) {
+foreach ($step in @('Sync-ClaudePlugin', 'Sync-CopilotPlugin', 'Sync-CodexPlugin')) {
   try {
     & $step
   } catch {

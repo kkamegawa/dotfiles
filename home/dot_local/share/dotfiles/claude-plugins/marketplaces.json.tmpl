@@ -1,0 +1,7 @@
+{{- $claudeMarketplaces := list -}}
+{{- range .agentPlugins.marketplaces -}}
+  {{- if or (not (hasKey . "tools")) (has "claude" .tools) -}}
+    {{- $claudeMarketplaces = append $claudeMarketplaces (dict "name" .name "repo" .repo "plugins" .plugins) -}}
+  {{- end -}}
+{{- end -}}
+{{ toPrettyJson (dict "marketplaces" $claudeMarketplaces) }}

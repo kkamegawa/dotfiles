@@ -39,19 +39,21 @@ class MergeTestCase(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def apply(self, target: Path) -> subprocess.CompletedProcess:
+    def apply(self, target: Path, override_data: dict | None = None) -> subprocess.CompletedProcess:
         # A whole-tree apply creates the parent directory; a single-target apply needs it to exist.
         target.parent.mkdir(parents=True, exist_ok=True)
+        command = [
+            CHEZMOI,
+            "--source", str(REPO),
+            "--destination", str(self.dest),
+            "--persistent-state", str(self.tmp / "state.boltdb"),
+            "--config", str(self.config),
+        ]
+        if override_data is not None:
+            command.extend(["--override-data", json.dumps(override_data)])
+        command.extend(["--no-tty", "apply", "--exclude", "scripts", str(target)])
         return subprocess.run(
-            [
-                CHEZMOI,
-                "--source", str(REPO),
-                "--destination", str(self.dest),
-                "--persistent-state", str(self.tmp / "state.boltdb"),
-                "--config", str(self.config),
-                "--no-tty",
-                "apply", "--exclude", "scripts", str(target),
-            ],
+            command,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -223,6 +225,71 @@ class CodexMergeTest(MergeTestCase):
         self.assertNotIn("windows", self.load())
 
 
+class CopilotMergeTest(MergeTestCase):
+    REL = ".copilot/settings.json"
+
+    def load(self) -> dict:
+        return json.loads((self.dest / self.REL).read_text(encoding="utf-8"))
+
+    def test_retired_apm_entries_are_removed_and_local_choices_survive(self):
+        target = self.write(
+            self.REL,
+            json.dumps(
+                {
+                    "enabledPlugins": {
+                        "azure@apm": True,
+                        "azure@apm-p-abc123": True,
+                        "azure@apm-p-def456": False,
+                        "azure@apm-extra": True,
+                        "azure@apm-p-abc123-extra": False,
+                        "wt-agent-hooks@wt-local": True,
+                        "winui@win-dev-skills": False,
+                        "local-tool@local": True,
+                    },
+                    "extraKnownMarketplaces": {
+                        "apm": {"source": {"source": "directory", "path": "/tmp/apm"}},
+                        "apm-p-abc123": {"source": {"source": "directory", "path": "/tmp/apm-abc123"}},
+                        "apm-p-def456": {"source": {"source": "directory", "path": "/tmp/apm-def456"}},
+                        "apm-extra": {"source": {"source": "directory", "path": "/tmp/apm-extra"}},
+                        "apm-p-abc123-extra": {
+                            "source": {"source": "directory", "path": "/tmp/apm-abc123-extra"}
+                        },
+                        "wt-local": {"source": {"source": "directory", "path": "/tmp/wt-local"}},
+                        "win-dev-skills": {
+                            "source": {"source": "github", "repo": "microsoft/win-dev-skills"}
+                        },
+                        "local": {"source": {"source": "directory", "path": "/tmp/local"}},
+                    },
+                    "appSetting": "preserve",
+                }
+            ),
+        )
+
+        result = self.apply(target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = self.load()
+        plugins = data["enabledPlugins"]
+        for key in ("azure@apm", "azure@apm-p-abc123", "azure@apm-p-def456"):
+            self.assertNotIn(key, plugins)
+        self.assertTrue(plugins["azure@apm-extra"])
+        self.assertFalse(plugins["azure@apm-p-abc123-extra"])
+        self.assertTrue(plugins["wt-agent-hooks@wt-local"])
+        self.assertFalse(plugins["winui@win-dev-skills"])
+        self.assertTrue(plugins["local-tool@local"])
+
+        marketplaces = data["extraKnownMarketplaces"]
+        for name in ("apm", "apm-p-abc123", "apm-p-def456"):
+            self.assertNotIn(name, marketplaces)
+        for name in ("apm-extra", "apm-p-abc123-extra", "wt-local", "win-dev-skills", "local"):
+            self.assertIn(name, marketplaces)
+        self.assertEqual(data["appSetting"], "preserve")
+
+        first = target.read_bytes()
+        result = self.apply(target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(target.read_bytes(), first)
+
+
 class ClaudeMergeTest(MergeTestCase):
     REL = ".claude/settings.json"
 
@@ -364,6 +431,31 @@ class ClaudeMergeTest(MergeTestCase):
         self.assertEqual(data["env"]["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "60")
         self.assertEqual(data["statusLine"]["args"], [f"{CLAUDE_HOME}/hooks/statusline.mjs"])
         self.assertIs(data["enabledPlugins"]["codex@openai-codex"], True)
+
+    def test_future_declared_marketplaces_default_to_auto_update(self):
+        target = self.dest / self.REL
+        data = {
+            "agentPlugins": {
+                "marketplaces": [
+                    {
+                        "name": "future-marketplace",
+                        "repo": "example/future-marketplace",
+                        "plugins": ["future-plugin"],
+                    }
+                ]
+            }
+        }
+        result = self.apply(target, override_data=data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = self.load()
+        self.assertEqual(
+            output["extraKnownMarketplaces"]["future-marketplace"],
+            {
+                "source": {"source": "github", "repo": "example/future-marketplace"},
+                "autoUpdate": True,
+            },
+        )
+        self.assertIs(output["enabledPlugins"]["future-plugin@future-marketplace"], True)
 
     def test_macos_environment_is_managed_without_dropping_other_env(self):
         self.apply(self.dest / self.REL)
