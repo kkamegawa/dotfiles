@@ -172,6 +172,7 @@
       ]
     }
   ],
+  "streaming": 100,
   "version": 3,
   "final_space": true
 }
