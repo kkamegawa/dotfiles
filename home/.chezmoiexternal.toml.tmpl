@@ -5,3 +5,21 @@ url = "https://github.com/zsh-users/zsh-autosuggestions/archive/refs/tags/v0.7.1
 stripComponents = 1
 checksum.sha256 = "0df7affff21cd87ed298e6a3970ed08a1dd66a6efa676454ee5b091ad503badf"
 {{ end }}
+
+{{ $archive := "https://github.com/cloudflare/security-audit-skill/archive/ff8913ca900023b4b50b7d0db54fb9c321d7d29f.tar.gz" -}}
+{{ $sha256 := "c52022ff392095f9c395cc785596716a69ed387e9a5b55561d2436493a508a1a" -}}
+{{ range $tool := list "copilot" "claude" "codex" }}
+[".{{ $tool }}/skills/security-audit"]
+type = "archive"
+url = "{{ $archive }}"
+checksum.sha256 = "{{ $sha256 }}"
+include = ["*/skills/security-audit/**"]
+stripComponents = 3
+
+[".{{ $tool }}/skills/security-audit/LICENSE"]
+type = "archive-file"
+url = "{{ $archive }}"
+checksum.sha256 = "{{ $sha256 }}"
+path = "LICENSE"
+stripComponents = 1
+{{ end }}
